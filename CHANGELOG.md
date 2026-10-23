@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### FIXED
+- `stream-init` passes the entry's `src_srs` (set by a module or by `set-srs`) to stream readers again, as it did before #471. Without it, a raster with no `.prj` (e.g. `usgs_ds487`'s ASCII grids with `set-srs: EPSG:26911+5703`) had no CRS, was judged outside the region and gave no points. An explicit reader `src_srs` still wins.
+
 ### ADDED
 - Added ibcao and ibcso modules for polar bathymetry grids.
 

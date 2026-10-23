@@ -170,6 +170,13 @@ class DataStream(FetchHook):
             entry_uncertainty,
         )
 
+        # The entry's source CRS (set by a module or by set-srs, e.g. for
+        # rasters without a .prj) is reader context too: readers use it to
+        # place the data and to window it to the region. Explicit reader
+        # arguments win.
+        if entry.get("src_srs") and "src_srs" not in kwargs:
+            kwargs["src_srs"] = entry["src_srs"]
+
         # Region is supplied separately to ReaderRegistry.
         kwargs.pop("region", None)
 
