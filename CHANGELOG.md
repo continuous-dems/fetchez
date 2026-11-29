@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### ADDED
+- Added generic YAML configuration overrides via apply_overrides() and YamlRegistry.resolve().
+- Added explicit overrides support for presets and bundles, including nested configuration overrides and targeted module/hook customization by instance ID.
+- Added strict validation for missing or ambiguous override targets.
 - Added optional instance IDs for global and module-local recipe hooks, supporting unique identification of repeated hook types.
 - Added PipelinePlan.global_hooks_by_id for accessing compiled global hooks by their instance IDs.
 - Added a sliderule module for optional server-side NASA ICESat-2 and GEDI processing through the SlideRule API, with spatial/temporal subsetting, configurable processing parameters, and GeoParquet output.
@@ -17,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Include STAC item footprints in asset entries during discovery for spatial inventories.
 
 ### CHANGED
+- Unified YAML override and merging behavior across registries, supporting recursive configuration updates and preserving existing component definitions.
+- Retained backward compatibility with legacy args-based preset overrides and existing bundle inheritance behavior.
+- Expanded regression tests for configuration merging, nested overrides, component identity, and registry immutability.
 - Unified module and hook instance ID generation and validation through shared recipe utilities.
 - Improved collision handling and validation of explicit and automatically generated component IDs.
 - Preserved support for preconfigured Python component instances and their existing identities.
