@@ -27,6 +27,8 @@ DetectorRegistry
 :license: MIT, see LICENSE for more details.
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import yaml
@@ -40,6 +42,8 @@ import inspect
 import logging
 from pathlib import Path
 from typing import Dict, Any, Type, Optional, List
+
+from collections.abc import Mapping
 
 from fetchez.modules import FetchModule
 from fetchez.hooks import FetchHook
@@ -365,6 +369,143 @@ class PluginRegistry:
         return results
 
 
+# Configuration *field names*, not registry plugin implementations.
+COMPONENT_COLLECTIONS = {
+    "hooks": "name",
+    "global_hooks": "name",
+    "modules": "module",
+}
+
+
+def _copy_config(value):
+    """Copy containers but retain live Python objects (including hook instances)."""
+    if isinstance(value, dict):
+        return {key: _copy_config(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_config(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_copy_config(item) for item in value)
+    return value
+
+
+def _resolve_component_match(items, patch, *, field, path, allow_multiple):
+    if not isinstance(patch, Mapping):
+        raise TypeError(f"{path}: component override must be a mapping")
+    if "id" in patch:
+        selector = "id"
+    elif field in patch:
+        selector = field
+    else:
+        raise ValueError(f"{path}: override requires 'id' or '{field}'")
+
+    target = patch[selector]
+    matches = [
+        index
+        for index, item in enumerate(items)
+        if isinstance(item, Mapping) and item.get(selector) == target
+    ]
+    if not matches:
+        raise ValueError(f"{path}: no component matches {selector}={target!r}")
+    if len(matches) > 1 and not allow_multiple:
+        raise ValueError(
+            f"{path}: ambiguous component selector {selector}={target!r}; "
+            "use an explicit 'id'"
+        )
+    if "id" in patch and field in patch:
+        mismatched = [
+            index for index in matches if items[index].get(field) != patch[field]
+        ]
+        if mismatched:
+            raise ValueError(
+                f"{path}: id={target!r} does not match {field}={patch[field]!r}"
+            )
+    return matches
+
+
+def apply_overrides(
+    config,
+    overrides,
+    *,
+    component_keys=None,
+    allow_multiple=False,
+    ignore_missing=False,
+):
+    """Return a new configuration with ``overrides`` applied.
+
+    Mappings merge recursively; scalars and ordinary lists replace values.
+    The ``hooks``, ``global_hooks`` and ``modules`` collections match members
+    by explicit ``id`` first, then by unique ``name``/``module``. Unknown or
+    ambiguous component selectors raise ValueError. A missing component
+    *collection* also raises rather than implicitly introducing components.
+
+    ``allow_multiple`` and ``ignore_missing`` are compatibility switches for
+    legacy name-based preset/bundle inheritance; new YAML overrides should use
+    the strict defaults.
+
+    Live Python instances are not deep-copied or mutated.
+    """
+    keys = COMPONENT_COLLECTIONS if component_keys is None else component_keys
+
+    def merge(base, patch, path="config"):
+        if not isinstance(patch, Mapping):
+            return _copy_config(patch)
+        if not isinstance(base, Mapping):
+            raise TypeError(f"{path}: cannot merge a mapping into a non-mapping value")
+
+        result = _copy_config(base)
+        for key, value in patch.items():
+            location = f"{path}.{key}"
+            if key in keys and isinstance(value, list):
+                if key not in result:
+                    if ignore_missing:
+                        continue
+                    raise ValueError(f"{location}: component collection does not exist")
+                current = result[key]
+                if not isinstance(current, list):
+                    raise TypeError(f"{location}: expected a component list")
+                seen = set()
+                for item in value:
+                    if not isinstance(item, Mapping):
+                        raise TypeError(
+                            f"{location}: component override must be a mapping"
+                        )
+                    # Duplicate selectors within one override are usually an authoring error.
+                    selector = (
+                        ("id", item["id"])
+                        if "id" in item
+                        else (keys[key], item.get(keys[key]))
+                    )
+                    if selector in seen:
+                        raise ValueError(
+                            f"{location}: duplicate override selector {selector!r}"
+                        )
+                    seen.add(selector)
+                    try:
+                        indexes = _resolve_component_match(
+                            current,
+                            item,
+                            field=keys[key],
+                            path=location,
+                            allow_multiple=allow_multiple,
+                        )
+                    except ValueError as exc:
+                        if ignore_missing and "no component matches" in str(exc):
+                            continue
+                        raise
+                    for index in indexes:
+                        current[index] = merge(
+                            current[index], item, f"{location}[{index}]"
+                        )
+                result[key] = current
+            elif isinstance(value, Mapping) and key in result:
+                result[key] = merge(result[key], value, location)
+            else:
+                result[key] = _copy_config(value)
+        return result
+
+    return merge(config, overrides)
+
+
 class YamlRegistry:
     """A registry for discovering and loading yaml configuration files (recipes and hook presets)."""
 
@@ -463,6 +604,19 @@ class YamlRegistry:
     @classmethod
     def get_yaml(cls, name: str) -> Optional[Dict[str, Any]]:
         return copy.deepcopy(cls.get_registry().get(name))
+
+    @classmethod
+    def resolve(cls, name, *, overrides=None):
+        """Return a copied YAML definition, optionally customized."""
+        cls.load_all()
+        definition = cls.get_yaml(name)
+        if definition is None:
+            raise ValueError(f"Unknown {cls.__name__} YAML definition: {name!r}")
+        return (
+            apply_overrides(definition, overrides)
+            if overrides is not None
+            else definition
+        )
 
     @classmethod
     def exists(cls, name: str) -> bool:
@@ -853,8 +1007,10 @@ class PresetRegistry(YamlRegistry):
                 }
                 if name in hook_map:
                     h_args = h.get("args", {}).copy()
-                    h_args.update(hook_map[name].get("args", {}))
-                    h["args"] = h_args
+                    h["args"] = apply_overrides(
+                        h_args,
+                        hook_map[name].get("args", {}),
+                    )
 
             if is_preset:
                 user_args = h.get("args", [])
@@ -893,8 +1049,9 @@ class PresetRegistry(YamlRegistry):
                             None,
                         )
                         if existing:
-                            existing.setdefault("args", {}).update(
-                                u_arg.get("args", {})
+                            existing["args"] = apply_overrides(
+                                existing.get("args", {}),
+                                u_arg.get("args", {}),
                             )
                         else:
                             combined_overrides.append(u_arg)
@@ -903,6 +1060,11 @@ class PresetRegistry(YamlRegistry):
                         preset_hooks,
                         parent_hooks=combined_overrides,
                     )
+                    if "overrides" in h:
+                        expanded_child_hooks = apply_overrides(
+                            {"hooks": expanded_child_hooks},
+                            h["overrides"],
+                        )["hooks"]
                     expanded_list.extend(expanded_child_hooks)
                 else:
                     logger.error(f"Preset '{is_preset}' not found in registry.")
@@ -1098,6 +1260,20 @@ class BundleRegistry(YamlRegistry):
                         if hooks:
                             child_mod["hooks"] = hooks
 
+                    if "overrides" in mod_dict:
+                        # Explicit selectors address the resolved hook chain,
+                        # including hooks provided by nested presets.
+                        for child_mod in child_expanded:
+                            if child_mod.get("hooks"):
+                                child_mod["hooks"] = PresetRegistry.expand_hooks(
+                                    child_mod["hooks"]
+                                )
+                        child_expanded = apply_overrides(
+                            {"modules": child_expanded},
+                            mod_dict["overrides"],
+                        )["modules"]
+
+                    for child_mod in child_expanded:
                         sig = cls.get_module_signature(child_mod)
                         expanded_dict[sig] = child_mod
 
@@ -1112,8 +1288,10 @@ class BundleRegistry(YamlRegistry):
                 if sig in expanded_dict and isinstance(expanded_dict[sig], dict):
                     existing = expanded_dict[sig]
 
-                    merged_args = existing.get("args", {}).copy()
-                    merged_args.update(mod_dict.get("args", {}))
+                    merged_args = apply_overrides(
+                        existing.get("args", {}),
+                        mod_dict.get("args", {}),
+                    )
 
                     merged_hooks = mod_dict.get(
                         "hooks",
