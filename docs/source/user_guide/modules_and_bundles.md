@@ -99,10 +99,12 @@ name: grav_and_bath
 description: >
   Some fast bathymetry data sources.
 modules:
-  - module: margrav
+  - id: gravity_reference
+    module: margrav
     args:
       weight: .01
-  - module: nos_hydro
+  - id: hydro_surveys
+    module: nos_hydro
     args:
       datatype: "xyz"
       weight: .35
@@ -111,12 +113,14 @@ modules:
       - name: set_datatype
         args:
           data_type: "nos_xyz"
-  - module: charts
+  - id: nautical_charts
+    module: charts
     args:
       weight: .15
     hooks:
       - name: extract
-      - name: filename_filter
+      - id: chart_file_filter
+        name: filename_filter
         args:
           match: ".000"
           stage: "file"
@@ -150,6 +154,47 @@ modules:
     args:
       weight: 1.0
 ```
+
+### Customizing a Bundle with `overrides`
+
+Use **`overrides`** on a bundle reference to change existing module or hook configuration without copying the bundle into a new YAML file. This is the preferred syntax for new recipes. Give repeated or important module and hook occurrences explicit `id` values in their definitions, as in the bundle above, so an override can target one occurrence reliably.
+
+```yaml
+modules:
+  - bundle: grav_and_bath
+    overrides:
+      modules:
+        - id: hydro_surveys
+          args:
+            weight: 0.6
+        - id: nautical_charts
+          hooks:
+            - id: chart_file_filter
+              args:
+                match: ".001"
+```
+
+The override changes only the named fields. Other module arguments, hooks, and their order are retained. Nested dictionaries merge recursively; ordinary lists and scalar values replace their previous values. `overrides` does **not** add, remove, or reorder module or hook entries.
+
+For component collections such as `modules` and `hooks`, Fetchez matches an explicit `id` first, or a unique `module` / hook `name` when no ID is supplied. Missing targets and ambiguous names raise an error; if both an ID and a name are supplied, they must match the same component. IDs are scoped to the containing collection, so different modules may reuse the same local hook ID. Generated labels such as `entry_1` and `hook_1` are for runtime display and should not be used as stable selectors in YAML overrides.
+
+**`args` vs. `overrides`:** `args` on an individual `module` supplies its constructor options; `overrides` on a `bundle` reference customizes members of the existing bundle. Existing `args.weight` on a bundle reference still **multiplies** member weights rather than replacing an individual module's weight:
+
+```yaml
+modules:
+  - bundle: grav_and_bath
+    args:
+      weight: 0.5  # Existing bundle-wide multiplier
+    overrides:
+      modules:
+        - id: gravity_reference
+          args:
+            weight: 0.02  # Explicit value in the expanded bundle
+```
+
+The bundle's `select` filtering, inherited `hooks`, and `append_hooks` composition options remain available and retain their existing meanings. Explicit overrides are applied to expanded bundle members, including nested module hooks; they are not a replacement for selection, weight propagation, or appending hooks. Legacy bundle syntax continues to work unchanged.
+
+For direct Python use, `BundleRegistry.resolve("grav_and_bath", overrides={...})` returns a customized **unexpanded** YAML definition; bundle references within it are not recursively expanded by `resolve()`. See [Identity in Fetchez](identity_guide.md) for the distinction between workflow IDs and source/cache identity.
 
 ### Selecting Bundle Members
 

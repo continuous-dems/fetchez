@@ -251,11 +251,13 @@ Create `~/.fetchez/hooks/presets/audit_full.yaml`:
 name: audit-full
 description: Generate SHA256 hashes, enrichment, and full JSON audit logs.
 hooks:
-  - name: checksum
+  - id: audit_checksum
+    name: checksum
     args:
       algo: sha256
   - name: enrich
-  - name: audit
+  - id: audit_report
+    name: audit
     args:
       file: audit_full.json
 ```
@@ -268,7 +270,7 @@ fetchez build charts audit-full
 
 ### Using a Preset in a Recipe
 
-Presets can be referenced from recipes, and individual hook arguments overridden by name:
+Presets can be referenced from recipes and customized with **`overrides`**, the preferred syntax for changing existing hook configurations. An explicit `id` targets one particular occurrence, even when the same hook implementation appears more than once:
 
 ```yaml
 modules:
@@ -278,10 +280,32 @@ modules:
 
 global_hooks:
   - preset: audit-full
+    overrides:
+      hooks:
+        - id: audit_report
+          args:
+            file: charts_audit_full.json
+```
+
+Here `args` on `charts` configures the module itself, while `overrides` on `audit-full` changes a hook *inside* the named preset. The preset's other hooks and their arguments remain unchanged. You can also select a hook by its `name` when the name occurs only once in the resolved preset; repeated names require explicit IDs.
+
+Overrides can modify nested arguments or other existing hook fields. Mapping values merge recursively, while scalar values and ordinary lists are replaced. They do not insert, delete, or reorder hooks. An unknown target or an ambiguous name raises an error, and an `id` supplied together with a `name` must identify the same hook.
+
+Preset overrides can reach hooks supplied by **nested presets**: Fetchez expands the referenced preset's hook chain before applying explicit overrides. IDs should therefore be unique within the resulting hook collection. Each module-local hook collection has its own scope, separate from `global_hooks` and other modules' hooks.
+
+**Legacy syntax:** Existing preset references using `args` as a name-to-arguments mapping remain supported:
+
+```yaml
+global_hooks:
+  - preset: audit-full
     args:
       audit:
         file: charts_audit_full.json
 ```
+
+That shorthand retains its historical inheritance and name-matching behavior. Use `overrides` for new YAML, especially when you need an unambiguous instance ID or to customize fields beyond hook arguments. For Python callers, `PresetRegistry.resolve("audit-full", overrides={...})` customizes the stored YAML definition **without expanding nested presets**; reference-level `overrides` are handled during preset expansion.
+
+See [Identity in Fetchez](identity_guide.md) for the meaning and lifetime of hook instance IDs.
 
 ### Selecting Hooks from a Preset
 
