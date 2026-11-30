@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2 - 11-18-26]
 ### ADDED
 - Added generic YAML configuration overrides via apply_overrides() and YamlRegistry.resolve().
 - Added explicit overrides support for presets and bundles, including nested configuration overrides and targeted module/hook customization by instance ID.
