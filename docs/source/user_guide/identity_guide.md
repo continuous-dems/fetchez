@@ -6,7 +6,8 @@ Fetchez also provides a shared `make_id()` utility for generating deterministic,
 
 | Identifier                         | Applies to                                   | Purpose                                                                            | Defined or accessed through                                        |
 |------------------------------------|----------------------------------------------|------------------------------------------------------------------------------------|--------------------------------------------------------------------|
-| Recipe `id` / `module.instance_id` | One module occurrence in a compiled workflow | Human-readable reference for other components                                      | `modules[].id`, `module.instance_id`, `context.plan.modules_by_id` |
+| Recipe `id` / `module.instance_id` | One module occurrence in a compiled workflow | Identifies a module occurrence independently of the provider | `modules[].id`, `module.instance_id`, `context.plan.modules_by_id` |
+| Recipe `id` / `hook.instance_id` | One hook occurrence in its hook collection | Identifies an individual hook even if the same registered hook is used repeatedly | `global_hooks[].id`, `modules[].hooks[].id`, `hook.instance_id`, `context.plan.global_hooks_by_id` |
 | `module.module_id()`               | Provider invocation/configuration            | Deterministic identity used for the module's discovery cache                       | `FetchModule.module_id()`                                          |
 | `source_id(entry)`                 | A physical or logical input source           | Identify the originating source represented by an entry                            | `fetchez.entry.source_id`                                          |
 | `dataset_id(entry)`                | Dataset/entry identity                       | Identify a dataset from its entry information, independently of the workflow label | `fetchez.entry.dataset_id`                                         |
@@ -133,7 +134,7 @@ In particular:
 - Use `source_id(entry)` to identify the originating source.
 - Use `dataset_id(entry)` to identify the dataset state represented by an entry.
 - Use `set_contribution_id()` when processing changes the entry's represented dataset.
-- Use recipe `id` / `module.instance_id` to identify a workflow occurrence.
+- Use recipe `id` / `module.instance_id` or `hook.instance_id` to identify a workflow occurrence.
 - Use `make_id()` when a new deterministic identity is needed for an artifact, cache entry, operation, or other purpose not covered by those existing identities.
 
 An identity generated with `make_id()` is not automatically a dataset ID, content checksum, or provenance record.
@@ -167,6 +168,37 @@ These are two distinct workflow occurrences. They can have the same `module_id()
 
 The `id` field is **recipe metadata**: place it beside `module`, not inside `args`. It does not rename a registered provider or become a provider constructor argument.
 
+## Name a hook occurrence
+
+Hooks can also have optional instance IDs. Their registered `name` selects the hook implementation; their `id` distinguishes *one occurrence* of that hook inside a recipe or preset:
+
+```yaml
+global_hooks:
+  - id: checksum_input
+    name: checksum
+    args: {algo: sha256}
+  - id: checksum_output
+    name: checksum
+    args: {algo: sha512}
+```
+
+Hook IDs are metadata, placed beside `name`, **not inside `args`** and not passed to the hook's constructor. IDs are unique within each expanded hook collection: `global_hooks` has one scope, and each module's local `hooks` list has its own. Two modules may therefore each have a local hook named `input_filter` without conflict.
+
+Explicit IDs are especially helpful for YAML overrides of presets and bundles. A preset reference can address the intended hook even if several hooks have the same `name`:
+
+```yaml
+global_hooks:
+  - preset: checksum-pipeline
+    overrides:
+      hooks:
+        - id: checksum_output
+          args: {algo: sha256}
+```
+
+This example assumes the referenced preset defines a `checksum_output` hook. New overrides require a matching explicit ID or an unambiguous hook name; they do not implicitly append hooks. For more examples, see [Hooks & Presets](hooks_and_presets.md) and [Modules & Bundles](modules_and_bundles.md).
+
+A compiled plan also exposes `plan.global_hooks_by_id` for looking up global hook instances. Module-local hook IDs are scoped to their owning module rather than exposed in a single pipeline-wide lookup.
+
 ## Find modules from a hook
 
 A compiled recipe produces a `PipelinePlan` containing the module objects. During execution, modules and hooks receive a shared context, which provides access to that plan:
@@ -189,11 +221,11 @@ Each `(module, entry)` pair already conveys the owning occurrence. When processi
 
 ## Automatic and preconfigured IDs
 
-Module definitions without an explicit ID receive positional display labels such as `entry_1`. These are conveniences, **not stable names**: adding, removing, or reordering modules may change them. Use explicit IDs for references between components.
+Module definitions without an explicit ID receive positional display labels such as `entry_1`; unnamed hooks similarly receive `hook_1`, `hook_2`, and so on. These are conveniences, **not stable names**: adding, removing, or reordering components may change them. Use explicit YAML IDs as persistent override selectors and for references between components. Generated IDs avoid collisions with explicit IDs in their scope.
 
-Python callers can also preconfigure a `FetchModule` instance with `module.instance_id`. When a recipe explicitly supplies an `id` for that instance, the recipe's explicit label takes precedence. Generated labels avoid reserved user-supplied labels. Two user-defined labels that resolve to the same ID are invalid within one compiled plan.
+Python callers can also preconfigure `FetchModule` and `FetchHook` instances with `instance_id`. When a recipe explicitly supplies an `id` for that instance, the recipe's label takes precedence. Duplicate explicit IDs are invalid in the same scope; invalid IDs (including empty strings, surrounding whitespace, and `null`) are rejected.
 
-A single Python module object cannot represent two separate occurrences in the same compiled plan; use separate instances or class declarations.
+A single Python module or hook object cannot represent two separate occurrences in the same respective collection: use separate instances or class declarations. A preconfigured instance reused across separately compiled plans is shared Python state, so its identity attributes may be updated by compilation.
 
 ## Cache identity and provenance
 
