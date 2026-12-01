@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Added repeatable `--set PATH=VALUE` options to `fetchez build` preset and bundle commands for targeted YAML configuration overrides.
+- Added `--select` support for preset commands, matching existing bundle member selection.
+- Added instance-aware CLI selectors for modules and hooks using explicit IDs or unique component names.
+- Added support for nested CLI overrides, automatic YAML value parsing, and combining multiple updates to the same component.
+- Expanded CLI help and documentation with override syntax references and examples.
+
+### Changed
+- Unified CLI preset and bundle customization around the existing YAML `overrides` and `select` mechanisms.
+- Improved validation and error messages for malformed override paths and selectors.
+- Added regression coverage for CLI override parsing and dynamic command configuration.
+
 ## [0.13.2 - 11-18-26]
 ### ADDED
 - Added generic YAML configuration overrides via apply_overrides() and YamlRegistry.resolve().
