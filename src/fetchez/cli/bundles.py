@@ -108,7 +108,10 @@ def info_bundles(name):
         click.echo(f"\n  Data Sources ({len(modules)}):")
         for mod in modules:
             mod_name = mod.get("module") or mod.get("bundle") or "Unknown"
-            click.echo(f"    + {click.style(mod_name, fg='green')}")
+            mod_id = mod.get("id")
+            click.echo(
+                f"    + {click.style(mod_name, fg='green')} (ID: {click.style(mod_id, fg='cyan')})"
+            )
             for arg in mod.get("args"):
                 click.echo(
                     f"     > {click.style(arg, fg='cyan')}: {mod.get('args').get(arg)}"
