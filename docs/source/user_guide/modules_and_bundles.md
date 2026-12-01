@@ -196,6 +196,38 @@ The bundle's `select` filtering, inherited `hooks`, and `append_hooks` compositi
 
 For direct Python use, `BundleRegistry.resolve("grav_and_bath", overrides={...})` returns a customized **unexpanded** YAML definition; bundle references within it are not recursively expanded by `resolve()`. See [Identity in Fetchez](identity_guide.md) for the distinction between workflow IDs and source/cache identity.
 
+### Command-line overrides: `--set` and `--select`
+
+The `fetchez build` command accepts the same targeted overrides without creating a recipe file. Put `--set` **after the bundle name**; it applies to that bundle reference, not to every module in the pipeline.
+
+```bash
+fetchez build -R 'loc:portland, me' grav_and_bath \
+  --set 'modules[id=hydro_surveys].args.weight=0.6' \
+  --set 'modules[id=nautical_charts].hooks[id=chart_file_filter].args.match=.001'
+```
+
+The general form is `--set 'PATH=VALUE'`. For bundle members, paths start with `modules[id=...]` (or `modules[module=...]` when that module name is unique). To target a hook attached to a module, continue with `.hooks[id=...]` or `.hooks[name=...]`. Follow the selector with a dotted configuration field, typically `.args.OPTION`. Multiple `--set` flags can target different fields on the same component.
+
+| CLI override | Effect |
+|---|---|
+| `modules[id=hydro_surveys].args.weight=0.6` | Change one module's weight |
+| `modules[module=margrav].args.weight=0.02` | Target a module by its unique registered name |
+| `modules[id=nautical_charts].hooks[id=chart_file_filter].args.match=.001` | Change a module-local hook |
+
+Use `--select` to filter bundle members **before** targeted overrides:
+
+```bash
+fetchez build -R 'loc:portland, me' grav_and_bath \
+  --select module=nos_hydro \
+  --set 'modules[id=hydro_surveys].args.weight=0.6'
+```
+
+`--select KEY=VALUE` matches existing configuration fields (including dotted fields such as `args.datatype`); slash-separated values are alternatives. `--set` instead changes an existing field. A `--set` selector that doesn't match any remaining member, or matches multiple members by name, raises an error.
+
+**Values and quoting:** the CLI parses `VALUE` as YAML: `true`, `0.6`, `null`, and `[a, b]` become their respective types. Quote the whole `PATH=VALUE` expression to protect brackets, spaces, and shell metacharacters. For string values that would otherwise be interpreted as another YAML type, quote the value *inside* the expression as well. Component IDs are preferred over names because IDs distinguish repeated occurrences. Automatically generated runtime IDs are not reliable YAML/CLI selectors.
+
+For the short syntax reference, use `fetchez build grav_and_bath --help`. To inspect the generated recipe before running it, add `--export my_recipe.yaml` to `fetchez build` (before the bundle name). The export contains the declarative `overrides` mapping, not the fully expanded result.
+
 ### Selecting Bundle Members
 
 The `select` key narrows a bundle to specific members at runtime, using dotted paths into their existing YAML definitions:
@@ -221,7 +253,7 @@ Selection rules:
 From the CLI:
 
 ```bash
-fetchez build -R '<W/E/S/N>' tnm --select products=1m/1_9as
+fetchez build -R '<W/E/S/N>' grav_and_bath --select module=nos_hydro
 ```
 
 ## Extending Modules and Bundles
