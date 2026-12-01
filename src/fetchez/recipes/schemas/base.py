@@ -42,4 +42,4 @@ class BaseSchema:
 
         self.errors = []  # Reset state on run
         self.validate(config)
-        return len(self.errors) == 0, self.errors
+        return not self.errors, list(self.errors)

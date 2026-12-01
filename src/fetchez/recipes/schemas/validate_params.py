@@ -2,15 +2,10 @@
 # -*- coding: utf-8 -*-
 
 """
-fetchez.recipes.schemas.validate_modules
-~~~~~~~~~~~~~~
+fetchez.recipes.schemas.validate_params
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Schema to validate modules and hooks.
-Checks that named modules and hooks exist in the registry.
-Checks that their options are valid.
-Checks for missing dependencies from specific Modules.
-
-:copyright: (c) 2010-2026 Regents of the University of Colorado
+x:copyright: (c) 2010-2026 Regents of the University of Colorado
 :license: MIT, see LICENSE for more details.
 """
 
@@ -54,6 +49,7 @@ def get_full_inheritance_parameters(cls):
 class CheckParams(BaseSchema):
     name = "validate-parameters"
     meta_desc = "validate the parameters for modules and hooks in the recipe."
+    default_strict = False
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

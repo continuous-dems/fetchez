@@ -23,6 +23,7 @@ from .base import BaseSchema
 class CheckModules(BaseSchema):
     name = "validate-recipe"
     meta_desc = "validate the recipe for syntax, missing modules and hooks, and valid arguments."
+    default_strict = True
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -37,19 +38,6 @@ class CheckModules(BaseSchema):
 
         ModuleRegistry.load_all()
         HookRegistry.load_all()
-
-        claimed_outputs = set()
-
-        def check_output_collision(hook_dict, context_name):
-            """Helper to check if a hook is clobbering an existing file."""
-
-            out_file = hook_dict.get("args", {}).get("output")
-            if out_file:
-                if out_file in claimed_outputs:
-                    self.errors.append(
-                        f"[{context_name}] Output Collision: Multiple hooks are attempting to write to '{out_file}'."
-                    )
-                claimed_outputs.add(out_file)
 
         # Validate Modules
         for mod in config.get("modules", []):
@@ -99,8 +87,6 @@ class CheckModules(BaseSchema):
                             f"[{mod_name} -> {h_name}] Missing Dependency: {msg}"
                         )
 
-                check_output_collision(hook, f"Module: {mod_name}")
-
         # Validate Global Hooks
         # global_hook_counts = {}
         for hook in config.get("global_hooks", []):
@@ -118,5 +104,3 @@ class CheckModules(BaseSchema):
                     self.errors.append(
                         f"[Global -> {h_name}] Missing Dependency: {msg}"
                     )
-
-            check_output_collision(hook, "Global Hooks")
