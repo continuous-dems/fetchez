@@ -307,6 +307,30 @@ That shorthand retains its historical inheritance and name-matching behavior. Us
 
 See [Identity in Fetchez](identity_guide.md) for the meaning and lifetime of hook instance IDs.
 
+### Command-line overrides: `--set` and `--select`
+
+Presets expose the same `overrides` capability on the CLI. Put `--set` **after the preset name** to update a hook defined by that preset, including hooks from nested presets:
+
+```bash
+fetchez build charts audit-full \
+  --set 'hooks[id=audit_report].args.file=charts_audit.json' \
+  --set 'hooks[id=audit_checksum].args.algo=sha512'
+```
+
+Each `--set` takes a `PATH=VALUE` expression. Use `hooks[id=HOOK_ID]` to target an explicitly named occurrence or `hooks[name=HOOK_NAME]` when the hook name is unique. Continue with a dotted field such as `.args.file`; repeated `--set` flags targeting the same hook are combined.
+
+```bash
+fetchez build charts audit-full \
+  --select name=checksum/audit \
+  --set 'hooks[name=audit].args.file=selected_audit.json'
+```
+
+Here, `--select` chooses which hooks remain in the preset, and `--set` changes a field on a remaining hook. `--select` supports dotted selectors such as `args.algo`; slash-separated values indicate alternatives. A name shared by multiple hooks is ambiguous for `--set`, so use a declared ID instead. An unknown ID or an override targeting a hook removed by selection raises an error. `--set` does not append or remove hooks.
+
+The CLI parses values using YAML conventions: `true` is a boolean, `3` is an integer, and `[a, b]` is a list. Quote the full expression in your shell; quote string values inside it if YAML would otherwise infer a different type. A literal dot in an ID is allowed within brackets, for example `hooks[id=processing.qc].args.enabled=true`.
+
+Use `fetchez build audit-full --help` to see the short selector syntax guide. For a preview of the declarative configuration without executing, put `--export my_recipe.yaml` before the chained commands; the exported YAML retains the `overrides` block and is not the expanded hook chain.
+
 ### Selecting Hooks from a Preset
 
 Like bundles, presets accept a `select` key that narrows the preset to specific members using dotted paths into their existing definitions:
