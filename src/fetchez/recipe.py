@@ -1018,7 +1018,7 @@ class Recipe:
                 name = schema.get("name")
                 SchemaCls = SchemaRegistry.get_class(name)
                 if SchemaCls:
-                    active_schemas.append(SchemaCls())
+                    active_schemas.append(SchemaCls(**schema.get("args", {})))
                 else:
                     err_msg = (
                         f"Unknown recipe schema '{name}'. "
