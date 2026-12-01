@@ -131,7 +131,10 @@ def info_preset(name):
         click.echo(f"\n  Hooks ({len(hooks)}):")
         for hook in hooks:
             hook_name = hook.get("name")
-            click.echo(f"    - {click.style(hook_name, fg='green')}")
+            hook_id = hook.get("id")
+            click.echo(
+                f"    - {click.style(hook_name, fg='green')} (ID: {click.style(hook_id, fg='cyan')})"
+            )
             for arg in hook.get("args", []):
                 click.echo(
                     f"     > {click.style(arg, fg='cyan')}: {hook.get('args').get(arg)}"
