@@ -231,6 +231,7 @@ def test_version_prerelease_suffix_does_not_change_patch_number():
 def test_explicit_schema_rejection_prevents_compilation(isolated_recipe, monkeypatch):
     class RejectingSchema:
         name = "rejecting-schema"
+        strict = True
 
         def run(self, config):
             return False, ["invalid options"]
