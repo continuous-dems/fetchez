@@ -87,7 +87,7 @@ Schemas can also be requested at invocation time:
 fetchez run -R -120/-119.75/33/33.25 --schema quarter-degree-tile my_strict_project.yaml
 ```
 
-To run additional diagnostic checks without executing the recipe, use `fetchez recipes validate --schema` (see [Inspecting and Validating Recipes](#inspecting-and-validating-recipes)). Recipe-level `args.strict` is the clearest way to specify an individual schema's enforcement policy.
+To run additional diagnostic checks without executing the recipe, use `fetchez recipes validate --schema`. Recipe-level `args.strict` is the clearest way to specify an individual schema's enforcement policy.
 
 ## Validation Versus Processing
 
