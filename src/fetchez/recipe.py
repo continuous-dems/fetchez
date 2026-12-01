@@ -1107,15 +1107,24 @@ class Recipe:
         )
 
     def _validate_config(self, config):
+        fatal_errors = []
         schemas = self._init_schemas(config.get("schemas", []))
-        errors = []
-        for schema in schemas:
-            logger.info(f"Validating recipe with {schema.name} schema")
-            iteration_valid, iteration_errors = schema.run(config)
-            if not iteration_valid:
-                errors.extend(iteration_errors)
 
-        return errors
+        for schema in schemas:
+            valid, errors = schema.run(config)
+
+            if valid:
+                continue
+
+            for error in errors:
+                message = f"[{schema.name}] {error}"
+
+                if schema.strict:
+                    fatal_errors.append(message)
+                else:
+                    logger.warning(message)
+
+        return fatal_errors
 
     def _apply_execution_options(self, config, context):
         for mod in config.get("modules", []):
