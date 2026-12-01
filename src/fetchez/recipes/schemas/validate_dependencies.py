@@ -18,8 +18,8 @@ from fetchez.registry import HookRegistry
 from .base import BaseSchema
 
 
-class CheckModules(BaseSchema):
-    name = "validate-recipe"
+class CheckDependencies(BaseSchema):
+    name = "validate-dependencies"
     meta_desc = "validate the recipe for module and hook dependencies."
     default_strict = True
 
