@@ -14,6 +14,7 @@ custom recipe validations.
 """
 
 import logging
+from fetchez.utils.misc import str2bool
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +23,10 @@ class BaseSchema:
     """The generic base class for all recipe schemas."""
 
     name = "base"
+    default_strict = True
 
-    def __init__(self, **kwargs):
+    def __init__(self, strict=None, **kwargs):
+        self.strict = self.default_strict if strict is None else str2bool(strict)
         self.kwargs = kwargs
         self.errors = []
 
