@@ -17,7 +17,7 @@ import yaml
 import click
 from pathlib import Path
 
-from fetchez.recipe import Recipe, load_recipe_config
+from fetchez.recipe import Recipe, RecipeContext, load_recipe_config
 from fetchez.registry import RecipeRegistry
 from fetchez.cli.utils import (
     filter_registry,
@@ -195,55 +195,111 @@ def copy_recipe(name):
 @recipes_group.command("validate", cls=FetchezMainCommand)
 @click.argument("name")
 @click.option(
-    "--schema", multiple=True, help="Apply validation schemas (e.g., 'cudem')."
+    "--schema",
+    "additional_schemas",
+    multiple=True,
+    help="Run an additional schema alongside those declared in the recipe (repeatable).",
 )
-def recipe_validate(name, schema):
-    """Check a recipe for syntax errors, logical issues, and missing dependencies."""
+@click.option(
+    "--region",
+    "region_override",
+    default=None,
+    help="Override the recipe region (bounding box or supported region file).",
+)
+@click.option(
+    "--strict",
+    "strict_all",
+    is_flag=True,
+    help="Treat advisory schema findings as errors for this validation only.",
+)
+def recipe_validate(name, additional_schemas, region_override, strict_all):
+    """Validate the fully prepared recipe without initializing or running it.
 
-    base_config = load_recipe_config(name)
-    if not base_config:
-        click.secho(
-            f"Error: Recipe '{name}' not found locally or in the registry.", fg="red"
-        )
-        sys.exit(1)
-
-    click.secho(f"Validating {name}...", fg="blue")
-
-    recipe_obj = Recipe.from_dict(base_config)
-    recipe_config = recipe_obj.config
-    recipe_config["modules"] = recipe_obj._expand_modules(
-        recipe_obj.config.get("modules", [])
-    )
-    recipe_config["global_hooks"] = recipe_obj._expand_hooks(
-        recipe_obj.config.get("global_hooks", [])
-    )
-
-    schema_defs = [{"name": x} for x in schema]
-    schemas = recipe_obj._init_schemas(schema_defs)
-
-    errors = []
-    for schema in schemas:
-        schema_name = click.style(schema.name, bold=True)
-        click.secho(f"Validating against {schema_name} schema...", nl=False)
-        _valid, _errors = schema.run(recipe_config)
-        if not _valid:
-            click.secho("FAIL", fg="red")
-            errors.extend(_errors)
-        else:
-            click.secho("PASS", bg="green")
-
-    is_valid = len(errors) == 0
-
-    if is_valid:
-        click.secho("Recipe appears valid!", fg="green", bold=True)
+    Applies the same bundle/preset expansion, modifiers, and placeholders as
+    `fetchez recipes compile`. Runs declared schemas plus any --schema extras.
+    Without --region, region-dependent modifiers may legitimately be skipped.
+    """
+    path = Path(name).expanduser()
+    if path.is_file():
+        recipe_obj = Recipe.from_file(path)
     else:
-        click.secho(
-            f"\n[ VALIDATION FAILED WITH {len(errors)} ERRORS ]", fg="red", bold=True
+        base_config = load_recipe_config(name)
+        if base_config is None:
+            raise click.ClickException(
+                f"Recipe '{name}' not found locally or in the registry."
+            )
+        recipe_obj = Recipe.from_dict(base_config)
+
+    if region_override is not None:
+        recipe_obj.config = {**recipe_obj.config, "region": region_override}
+
+    project_name = recipe_obj.config.get("project", {}).get("name", recipe_obj.name)
+    region_srs = recipe_obj.config.get("region_srs", "EPSG:4326")
+    working_dir = Path.cwd()
+
+    try:
+        batches = (
+            list(recipe_obj._iter_batches())
+            if recipe_obj.config.get("region")
+            else [(None, None)]
         )
-        for error in errors:
-            click.echo(f"  {error}")
-        click.echo("\nPlease modify the recipe and try again.\n")
-        sys.exit(1)
+    except Exception as exc:
+        raise click.ClickException(f"Could not parse recipe regions: {exc}") from exc
+
+    failed = 0
+    warnings = 0
+    checks = 0
+    for region, batch_name in batches:
+        label = batch_name or "single recipe"
+        click.secho(f"Validating {name} ({label})...", fg="blue")
+        tile_dir = working_dir / batch_name if batch_name else working_dir
+        context = RecipeContext(
+            region=region,
+            region_srs=region_srs,
+            name=project_name,
+            batch_name=batch_name,
+            outdir=working_dir,
+            tile_dir=tile_dir,
+        )
+        try:
+            config = recipe_obj.prepare_config(context)
+            results = recipe_obj.evaluate_schemas(
+                config, extra_schemas=additional_schemas, strict=strict_all
+            )
+        except Exception as exc:
+            raise click.ClickException(
+                f"Failed to prepare or validate '{name}' ({label}): {exc}"
+            ) from exc
+
+        if not results:
+            click.secho(
+                "No schemas configured. Supply --schema or declare schemas in YAML.",
+                fg="yellow",
+            )
+        for result in results:
+            checks += 1
+            if result["valid"]:
+                click.secho(f"  PASS  {result['name']}", fg="green")
+                continue
+            if result["strict"]:
+                failed += len(result["messages"]) or 1
+                click.secho(f"  FAIL  {result['name']}", fg="red")
+            else:
+                warnings += len(result["messages"]) or 1
+                click.secho(f"  WARN  {result['name']}", fg="yellow")
+            for message in result["messages"]:
+                click.echo(f"        {message}")
+
+    if failed:
+        raise click.ClickException(
+            f"Validation failed: {failed} error(s), {warnings} warning(s) "
+            f"across {checks} schema checks."
+        )
+    click.secho(
+        f"Validation complete: {checks} checks, {warnings} warning(s), "
+        "no blocking errors. No pipeline was executed.",
+        fg="green" if not warnings else "yellow",
+    )
 
 
 def _compile_label(definition, key):
