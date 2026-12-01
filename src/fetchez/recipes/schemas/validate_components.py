@@ -20,9 +20,11 @@ from fetchez.registry import HookRegistry
 from .base import BaseSchema
 
 
-class CheckModules(BaseSchema):
+class CheckComponents(BaseSchema):
     name = "validate-components"
-    meta_desc = "validate the recipe for syntax, missing modules and hooks, and valid arguments."
+    meta_desc = (
+        "Validate recipe component references and basic configuration structure."
+    )
     default_strict = True
 
     def __init__(self, **kwargs):
