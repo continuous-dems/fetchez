@@ -9,8 +9,8 @@ abstract: >-
   Fetchez is a robust, highly modular, and extendable Python framework designed
   to orchestrate geospatial data engineering workflows.
 
-version: "0.13.2"
-date-released: "2026-11-30"
+version: "0.13.3"
+date-released: "2026-12-01"
 
 type: "software"
 license: "MIT"
