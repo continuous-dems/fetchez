@@ -2,107 +2,93 @@
 # -*- coding: utf-8 -*-
 
 """
-fetchez.recipes.schemas.validate_modules
-~~~~~~~~~~~~~~
+fetchez.recipes.schemas.validate_params
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Schema to validate modules and hooks.
-Checks that named modules and hooks exist in the registry.
-Checks that their options are valid.
-Checks for missing dependencies from specific Modules.
+Validate recipe component arguments against the same registry metadata used
+by the Fetchez CLI. This is an advisory schema by default because components
+may accept additional dynamically forwarded keyword arguments.
 
 :copyright: (c) 2010-2026 Regents of the University of Colorado
 :license: MIT, see LICENSE for more details.
 """
 
-import inspect
-from fetchez.registry import ModuleRegistry
-from fetchez.registry import HookRegistry
+from collections.abc import Mapping
+
+from fetchez.registry import HookRegistry, ModuleRegistry
 
 from .base import BaseSchema
 
 
-def get_full_inheritance_parameters(cls):
-    unique_params = {}
-
-    # Iterate through the class inheritance chain (MRO)
-    for base_class in cls.__mro__:
-        # Skip the root 'object' class
-        if base_class is object:
-            continue
-
-        # Only inspect if the class explicitly defines its own __init__
-        if "__init__" in base_class.__dict__:
-            sig = inspect.signature(base_class.__init__)
-
-            for name, param in sig.parameters.items():
-                # Filter out structural elements and wildcard unpackers (*args, **kwargs)
-                if name == "self":
-                    continue
-                if param.kind in (
-                    inspect.Parameter.VAR_POSITIONAL,
-                    inspect.Parameter.VAR_KEYWORD,
-                ):
-                    continue
-
-                # Keep the most specific definition (child overrides parent)
-                if name not in unique_params:
-                    unique_params[name] = param
-
-    return unique_params
-
-
 class CheckParams(BaseSchema):
     name = "validate-parameters"
-    meta_desc = "validate the parameters for modules and hooks in the recipe."
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    meta_desc = (
+        "Check module and hook arguments against registered CLI argument metadata."
+    )
+    default_strict = False
 
     def validate(self, config):
-        """Validates the recipe for syntax, missing plugins, dependencies, and logical errors.
+        """Report arguments absent from the registry's ``cli_args`` metadata.
 
-        Returns:
-          bool: True if valid, False if errors exist.
-          list: List of error messages.
+        ``PluginRegistry`` builds ``cli_args`` with ``get_class_arguments``.
+        Keeping that logic in the registry ensures CLI discovery and schema
+        validation use the same parameter vocabulary.
+
+        Missing components are the responsibility of ``validate-components``;
+        this schema reports only potential argument problems.
         """
-
         ModuleRegistry.load_all()
         HookRegistry.load_all()
 
-        # Validate Module Hooks
-        for mod in config.get("modules", []):
-            mod_name = mod.get("module")
+        module_meta = ModuleRegistry.get_registry()
+        hook_meta = HookRegistry.get_registry()
 
-            # Check Module-level Hooks
-            for hook in mod.get("hooks", []):
-                h_name = hook.get("name")
-                h_args = hook.get("args", {})
-                HookCls = HookRegistry.get_class(h_name)
+        def check_args(definition, registry, context, *, name_key, framework_args=()):
+            if not isinstance(definition, Mapping):
+                return
 
-                if not HookCls:
-                    self.errors.append(
-                        f"Missing Hook: '{h_name}' (in module {mod_name})"
-                    )
-                    continue
+            name = definition.get(name_key)
+            metadata = registry.get(name)
+            if metadata is None:
+                # validate-components handles nonexistent component names.
+                return
 
-                params = get_full_inheritance_parameters(HookCls)
-                for k, _v in h_args.items():
-                    if k not in params:
-                        self.errors.append(
-                            f"[{mod_name} -> {h_name}] Possibly invalid parameter: {k}"
-                        )
+            args = definition.get("args") or {}
+            if not isinstance(args, Mapping):
+                self.errors.append(f"[{context}] Expected 'args' to be a mapping")
+                return
 
-        # Validate Global Hooks
-        for hook in config.get("global_hooks", []):
-            h_name = hook.get("name")
-            h_args = hook.get("args", {})
-            HookCls = HookRegistry.get_class(h_name)
+            supported = metadata.get("cli_args")
+            if not isinstance(supported, Mapping):
+                # Without argument metadata, no authoritative comparison is possible.
+                return
 
-            if not HookCls:
-                self.errors.append(f"Missing Global Hook: '{h_name}'")
+            allowed = set(supported) | set(framework_args)
+            for key in args:
+                if key not in allowed:
+                    self.errors.append(f"[{context}] Possibly invalid parameter: {key}")
+
+        for module in config.get("modules", []):
+            if not isinstance(module, Mapping):
                 continue
+            name = module.get("module")
+            check_args(
+                module,
+                module_meta,
+                str(name),
+                name_key="module",
+                # Fetchez handles module weights as a generic recipe option.
+                framework_args=("weight",),
+            )
+            for hook in module.get("hooks", []):
+                if isinstance(hook, Mapping):
+                    check_args(
+                        hook,
+                        hook_meta,
+                        f"{name} -> {hook.get('name')}",
+                        name_key="name",
+                    )
 
-            params = get_full_inheritance_parameters(HookCls)
-            for k, _v in h_args.items():
-                if k not in params:
-                    self.errors.append(f"[{h_name}] Possibly invalid parameter: {k}")
+        for hook in config.get("global_hooks", []):
+            if isinstance(hook, Mapping):
+                check_args(hook, hook_meta, str(hook.get("name")), name_key="name")

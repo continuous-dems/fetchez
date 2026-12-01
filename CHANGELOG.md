@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Added configurable recipe schema strictness using `strict` and `default_strict`, allowing validation findings to be reported as warnings without preventing recipe execution.
+- Added focused recipe validators for component references, dependencies, output collisions, parameters, and local paths.
+- Added support for advisory validation schemas, enabling diagnostic checks alongside strict workflow validation.
+- Expanded `fetchez recipes validate` to support recipe-declared schemas and additional CLI-selected validators.
+
+### Changed
+- Refactored recipe validation into smaller, independently configurable schemas with sensible strictness defaults.
+- Updated recipe compilation to distinguish blocking schema errors from non-strict validation warnings.
+- Updated parameter validation to reuse component argument metadata from the Fetchez registry instead of maintaining separate constructor introspection.
+- Improved schema handling for expanded recipes and dynamically modified workflows.
+
+### Fixed
+- Prevented non-strict schema findings from unnecessarily aborting otherwise valid recipe executions.
+- Reset schema errors between validation runs to prevent stale findings from carrying into subsequent batch iterations.
 ### Changed
 - Retries now back off exponentially with full jitter (up to 5 minutes between attempts) instead of a short linear wait, so parallel processes no longer retry in lockstep, and the default number of tries is 10 (`core.DEFAULT_TRIES`), enough to outlast a short block by the remote host. A `Retry-After` header on a 429 is still honored.
 - Added a `tries` argument to `run_fetchez()` and `fetchez.get()` so callers can raise or lower the number of attempts per file.

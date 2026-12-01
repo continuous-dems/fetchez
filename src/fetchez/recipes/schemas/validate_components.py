@@ -1,0 +1,92 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+"""
+fetchez.recipes.schemas.validate_components
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Schema to validate modules and hooks.
+Checks that named modules and hooks exist in the registry.
+Checks that their options are valid.
+Checks for missing dependencies from specific Modules.
+
+:copyright: (c) 2010-2026 Regents of the University of Colorado
+:license: MIT, see LICENSE for more details.
+"""
+
+from fetchez.registry import ModuleRegistry
+from fetchez.registry import HookRegistry
+
+from .base import BaseSchema
+
+
+class CheckComponents(BaseSchema):
+    name = "validate-components"
+    meta_desc = (
+        "Validate recipe component references and basic configuration structure."
+    )
+    default_strict = True
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+    def validate(self, config):
+        """Validates the recipe for syntax, missing plugins, and logical errors.
+
+        Returns:
+          bool: True if valid, False if errors exist.
+          list: List of error messages.
+        """
+
+        ModuleRegistry.load_all()
+        HookRegistry.load_all()
+
+        # Validate Modules
+        for mod in config.get("modules", []):
+            mod_name = mod.get("module")
+            mod_keys = mod.keys()
+            valid_keys = [
+                "module",
+                "id",
+                "bundle",
+                "hooks",
+                "args",
+                "region",
+                "region_srs",
+                "description",
+                "_comment",
+            ]
+
+            for key in mod_keys:
+                if key not in valid_keys:
+                    self.errors.append(
+                        f"Module `{mod_name}` has unexpected reference to `{key}`"
+                    )
+
+            if not ModuleRegistry.get_class(mod_name) and mod_name not in [
+                "file",
+                "local_fs",
+            ]:
+                self.errors.append(f"Missing Module: '{mod_name}'")
+
+            # Check Module-level Hooks
+            # mod_hook_counts = {}
+            for hook in mod.get("hooks", []):
+                h_name = hook.get("name")
+                HookCls = HookRegistry.get_class(h_name)
+
+                if not HookCls:
+                    self.errors.append(
+                        f"Missing Hook: '{h_name}' (in module {mod_name})"
+                    )
+                    continue
+
+        # Validate Global Hooks
+        # global_hook_counts = {}
+        for hook in config.get("global_hooks", []):
+            h_name = hook.get("name")
+            HookCls = HookRegistry.get_class(h_name)
+
+            if not HookCls:
+                self.errors.append(f"Missing Global Hook: '{h_name}'")
+                continue

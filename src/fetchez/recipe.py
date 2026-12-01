@@ -1018,7 +1018,7 @@ class Recipe:
                 name = schema.get("name")
                 SchemaCls = SchemaRegistry.get_class(name)
                 if SchemaCls:
-                    active_schemas.append(SchemaCls())
+                    active_schemas.append(SchemaCls(**schema.get("args", {})))
                 else:
                     err_msg = (
                         f"Unknown recipe schema '{name}'. "
@@ -1106,16 +1106,57 @@ class Recipe:
             hook_defs, PresetRegistry.expand_hooks, "hook", parent_hooks=parent_hooks
         )
 
-    def _validate_config(self, config):
-        schemas = self._init_schemas(config.get("schemas", []))
-        errors = []
-        for schema in schemas:
-            logger.info(f"Validating recipe with {schema.name} schema")
-            iteration_valid, iteration_errors = schema.run(config)
-            if not iteration_valid:
-                errors.extend(iteration_errors)
+    def evaluate_schemas(self, config, *, extra_schemas=(), strict=False):
+        """Report all schema findings without deciding whether execution continues.
 
-        return errors
+        The configuration must already have been prepared by prepare_config().
+        Recipe-declared schemas retain their args; CLI extras are additive and
+        do not replace a schema's configured strictness.
+        """
+        schema_defs = list(config.get("schemas", []))
+        names = {
+            entry.get("name") if isinstance(entry, dict) else entry
+            for entry in schema_defs
+        }
+        for entry in extra_schemas:
+            definition = {"name": entry} if isinstance(entry, str) else dict(entry)
+            name = definition.get("name")
+            if name not in names:
+                schema_defs.append(definition)
+                names.add(name)
+
+        results = []
+        for schema in self._init_schemas(schema_defs):
+            valid, messages = schema.run(config)
+            results.append(
+                {
+                    "name": schema.name,
+                    "valid": valid,
+                    "strict": bool(strict or schema.strict),
+                    "messages": list(messages),
+                }
+            )
+        return results
+
+    def _validate_config(self, config):
+        fatal_errors = []
+        schemas = self._init_schemas(config.get("schemas", []))
+
+        for schema in schemas:
+            valid, errors = schema.run(config)
+
+            if valid:
+                continue
+
+            for error in errors:
+                message = f"[{schema.name}] {error}"
+
+                if schema.strict:
+                    fatal_errors.append(message)
+                else:
+                    logger.warning(message)
+
+        return fatal_errors
 
     def _apply_execution_options(self, config, context):
         for mod in config.get("modules", []):
@@ -1176,6 +1217,66 @@ class Recipe:
         region.srs = config.get("region_srs", "EPSG:4326")
 
         return region
+
+    def prepare_config(self, context: RecipeContext | None = None) -> dict:
+        """Resolve a recipe for one batch, without schema checks or initialization.
+
+        This is shared by compile() and `fetchez recipes validate` so both
+        inspect the same expanded hooks, modifiers, and placeholder values.
+        """
+        ModuleRegistry.load_all()
+        BundleRegistry.load_all()
+        ModifierRegistry.load_all()
+        SchemaRegistry.load_all()
+
+        self._check_integrity()
+
+        context = context if context is not None else self._default_context()
+
+        config = _safe_config_copy(self.config)
+
+        # Localize this batch's region and project name.
+        if context.region is not None:
+            config["region"] = context.region.to_list()
+            config["region_srs"] = context.region_srs
+
+        if context.batch_name:
+            config.setdefault("project", {})["name"] = (
+                f"{context.name}_{context.batch_name}"
+            )
+
+        # Expand bundles and presets.
+        config["global_hooks"] = self._expand_hooks(config.get("global_hooks", []))
+
+        # config["modules"] = self._expand_modules(config.get("modules", []))
+        config["modules"] = self._expand_modules(
+            self._normalize_local_sources(config.get("modules", []))
+        )
+        for module in config["modules"]:
+            if isinstance(module, dict):
+                module["hooks"] = self._expand_hooks(module.get("hooks", []))
+
+        # Apply modifiers, preserving runtime components.
+        modifiers = self._init_modifiers(
+            config.pop("modifiers", []),
+            output_dir=context.tile_dir,
+        )
+
+        for modifier in modifiers:
+            config = modifier.apply(config)
+
+        config.pop("modifiers", None)
+
+        # Apply shared-cache and refresh policies.
+        config = self._apply_execution_options(config, context)
+
+        # Resolve explicitly requested placeholders.
+        config = self._inject_batch_context(
+            config,
+            **context.placeholders(),
+        )
+
+        return config
 
     def compile(
         self,
