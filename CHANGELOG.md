@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added bundle and preset ID to cli `list` command.
 - Added repeatable `--set PATH=VALUE` options to `fetchez build` preset and bundle commands for targeted YAML configuration overrides.
 - Added `--select` support for preset commands, matching existing bundle member selection.
 - Added instance-aware CLI selectors for modules and hooks using explicit IDs or unique component names.
