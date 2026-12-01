@@ -6,10 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Added configurable recipe schema strictness using `strict` and `default_strict`, allowing validation findings to be reported as warnings without preventing recipe execution.
+- Added focused recipe validators for component references, dependencies, output collisions, parameters, and local paths.
+- Added support for advisory validation schemas, enabling diagnostic checks alongside strict workflow validation.
+- Expanded `fetchez recipes validate` to support recipe-declared schemas and additional CLI-selected validators.
+
+### Changed
+- Refactored recipe validation into smaller, independently configurable schemas with sensible strictness defaults.
+- Updated recipe compilation to distinguish blocking schema errors from non-strict validation warnings.
+- Updated parameter validation to reuse component argument metadata from the Fetchez registry instead of maintaining separate constructor introspection.
+- Improved schema handling for expanded recipes and dynamically modified workflows.
+
+### Fixed
+- Prevented non-strict schema findings from unnecessarily aborting otherwise valid recipe executions.
+- Reset schema errors between validation runs to prevent stale findings from carrying into subsequent batch iterations.
 
 ## [0.13.2 - 12-01-26]
 ### Added
-- Added 'strict' argument option to recipe schemas.
 - Added bundle and preset ID to cli `list` command.
 - Added repeatable `--set PATH=VALUE` options to `fetchez build` preset and bundle commands for targeted YAML configuration overrides.
 - Added `--select` support for preset commands, matching existing bundle member selection.
