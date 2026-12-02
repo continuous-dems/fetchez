@@ -235,6 +235,22 @@ def load_recipe_config(target):
     return base_config
 
 
+def _has_explicit_component_id(definition, component):
+    if isinstance(definition, dict) and "id" in definition:
+        return True
+
+    marker = getattr(
+        component,
+        "instance_id_explicit",
+        None,
+    )
+
+    if marker is not None:
+        return marker
+
+    return getattr(component, "instance_id", None) is not None
+
+
 def _component_entry_ids(
     definitions,
     *,
@@ -940,8 +956,11 @@ class Recipe:
                     raise ValueError(
                         "The same module object cannot represent two recipe entries; use two module definitions"
                     )
-                resolved.instance_id_explicit = (
-                    isinstance(definition, dict) and "id" in definition
+                # resolved.instance_id_explicit = (
+                #     isinstance(definition, dict) and "id" in definition
+                # )
+                resolved.instance_id_explicit = _has_explicit_component_id(
+                    definition, resolved
                 )
                 resolved.instance_id = instance_id
                 # resolved.instance_id = instance_id if resolved.instance_id_explicit else resolved.instance_id
@@ -1008,32 +1027,33 @@ class Recipe:
         return active_modifiers
 
     def _init_schemas(self, schema_defs):
-        """Looks for modifiers in the config and applies their rules."""
+        """Resolve and initialize declared recipe schemas."""
 
         SchemaRegistry.load_all()
         active_schemas = []
 
-        for schema in schema_defs:
-            if isinstance(schema, dict):
-                name = schema.get("name")
-                SchemaCls = SchemaRegistry.get_class(name)
-                if SchemaCls:
-                    active_schemas.append(SchemaCls(**schema.get("args", {})))
-                else:
-                    err_msg = (
-                        f"Unknown recipe schema '{name}'. "
-                        "Check the registered schemas and installed extensions."
-                    )
-                    # if self.ignore_failures:
-                    # logger.warning(err_msg)
-                    # else:
-                    raise ValueError(err_msg)
-            else:
-                err_msg = f"Invalid schema formatting: {schema}"
-                # if self.ignore_failures:
-                #     logger.debug(err_msg)
-                # else:
-                raise ValueError(err_msg)
+        for definition in schema_defs:
+            if isinstance(definition, str):
+                definition = {"name": definition}
+
+            if not isinstance(definition, dict):
+                raise ValueError(f"Invalid schema definition: {definition!r}")
+
+            name = definition.get("name")
+            schema_cls = SchemaRegistry.get_class(name)
+
+            if schema_cls is None:
+                raise ValueError(
+                    f"Unknown recipe schema '{name}'. "
+                    "Check the registered schemas and installed extensions."
+                )
+
+            kwargs = _constructor_kwargs(
+                schema_cls,
+                definition.get("args", {}),
+            )
+
+            active_schemas.append(schema_cls(**kwargs))
 
         return active_schemas
 
@@ -1283,72 +1303,27 @@ class Recipe:
         *,
         ignore_failures=False,
     ) -> PipelinePlan:
-        """Prepare one workflow without executing it."""
-
-        ModuleRegistry.load_all()
-        BundleRegistry.load_all()
-        ModifierRegistry.load_all()
-        SchemaRegistry.load_all()
-
-        self._check_integrity()
+        """Prepare and validate one workflow without executing it."""
 
         context = context if context is not None else self._default_context()
+
         config = self.prepare_config(context)
-
-        # Localize this batch's region and project name.
-        if context.region is not None:
-            config["region"] = context.region.to_list()
-            config["region_srs"] = context.region_srs
-
-        if context.batch_name:
-            config.setdefault("project", {})["name"] = (
-                f"{context.name}_{context.batch_name}"
-            )
-
-        # Expand bundles and presets.
-        config["global_hooks"] = self._expand_hooks(config.get("global_hooks", []))
-
-        # config["modules"] = self._expand_modules(config.get("modules", []))
-        config["modules"] = self._expand_modules(
-            self._normalize_local_sources(config.get("modules", []))
-        )
-        for module in config["modules"]:
-            if isinstance(module, dict):
-                module["hooks"] = self._expand_hooks(module.get("hooks", []))
-
-        # Apply modifiers, preserving runtime components.
-        modifiers = self._init_modifiers(
-            config.pop("modifiers", []),
-            output_dir=context.tile_dir,
-        )
-
-        for modifier in modifiers:
-            config = modifier.apply(config)
-
-        config.pop("modifiers", None)
-
-        # Apply shared-cache and refresh policies.
-        config = self._apply_execution_options(config, context)
-
-        # Resolve explicitly requested placeholders.
-        config = self._inject_batch_context(
-            config,
-            **context.placeholders(),
-        )
 
         # Validate the prepared definition.
         errors = self._validate_config(config)
-        if len(errors) > 0:
+
+        if errors:
             err_msg = f"The recipe is invalid based on defined schemas: {errors}"
+
+            # Maybe ignore_failures shouldn't be used here since we now
+            # have 'strict' in schemas.
             if ignore_failures:
                 logger.warning(err_msg)
             else:
                 raise ValueError(err_msg)
 
-        # All modifiers and placeholder expansion have completed.
         effective_region = self._effective_region(config)
 
-        # Instantiate components.
         global_hooks = self._init_hooks(
             config.get("global_hooks", []),
             output_dir=context.tile_dir,

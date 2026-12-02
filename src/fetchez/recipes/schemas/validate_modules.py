@@ -68,7 +68,6 @@ class CheckModules(BaseSchema):
                 self.errors.append(f"Missing Module: '{mod_name}'")
 
             # Check Module-level Hooks
-            # mod_hook_counts = {}
             for hook in mod.get("hooks", []):
                 h_name = hook.get("name")
                 HookCls = HookRegistry.get_class(h_name)
@@ -88,7 +87,6 @@ class CheckModules(BaseSchema):
                         )
 
         # Validate Global Hooks
-        # global_hook_counts = {}
         for hook in config.get("global_hooks", []):
             h_name = hook.get("name")
             HookCls = HookRegistry.get_class(h_name)
