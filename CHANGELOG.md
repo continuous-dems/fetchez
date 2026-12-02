@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.13.4 - 12-02-26]
 ### Added
 - Added configurable recipe schema strictness using `strict` and `default_strict`, allowing validation findings to be reported as warnings without preventing recipe execution.
 - Added focused recipe validators for component references, dependencies, output collisions, parameters, and local paths.
@@ -24,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevented non-strict schema findings from unnecessarily aborting otherwise valid recipe executions.
 - Reset schema errors between validation runs to prevent stale findings from carrying into subsequent batch iterations.
 
-## [0.13.2 - 12-01-26]
+## [0.13.3 - 12-01-26]
 ### Added
 - Added bundle and preset ID to cli `list` command.
 - Added repeatable `--set PATH=VALUE` options to `fetchez build` preset and bundle commands for targeted YAML configuration overrides.
