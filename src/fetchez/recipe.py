@@ -1140,18 +1140,17 @@ class Recipe:
 
     def _validate_config(self, config):
         fatal_errors = []
-        schemas = self._init_schemas(config.get("schemas", []))
 
-        for schema in schemas:
-            valid, errors = schema.run(config)
-
-            if valid:
+        for result in self.evaluate_schemas(config):
+            if result["valid"]:
                 continue
 
-            for error in errors:
-                message = f"[{schema.name}] {error}"
+            messages = result["messages"] or ["Validation failed."]
 
-                if schema.strict:
+            for error in messages:
+                message = f"[{result['name']}] {error}"
+
+                if result["strict"]:
                     fatal_errors.append(message)
                 else:
                     logger.warning(message)
@@ -1294,8 +1293,7 @@ class Recipe:
         self._check_integrity()
 
         context = context if context is not None else self._default_context()
-
-        config = _safe_config_copy(self.config)
+        config = self.prepare_config(context)
 
         # Localize this batch's region and project name.
         if context.region is not None:
