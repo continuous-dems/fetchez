@@ -467,7 +467,7 @@ def test_get_reader_kwargs_override_profile_args(monkeypatch):
     from fetchez.registry import ProfileRegistry, ReaderRegistry
 
     class FakeReader:
-        def __init__(self, src, region=None, **kwargs):
+        def __init__(self, src, region=None, src_srs=None, **kwargs):
             self.kwargs = kwargs
 
     profile = {
