@@ -365,9 +365,6 @@ def test_runtime_batch_context_instantiates_classes_but_preserves_instances(
     #         (list(modules), list(kw["global_hooks"]))
     #     ),
     # )
-    monkeypatch.setattr(recipe_module.tracemalloc, "start", lambda: None)
-    monkeypatch.setattr(recipe_module.tracemalloc, "stop", lambda: None)
-    monkeypatch.setattr(recipe_module.tracemalloc, "get_traced_memory", lambda: (0, 0))
 
     queue = Queue(maxsize=2)
     live_hook = RuntimeHook(output="unchanged_%batch_name%.txt", queue=queue)
@@ -741,7 +738,7 @@ def test_plan_execute_delegates_to_engine_with_context(monkeypatch):
     assert result == ["result"]
 
 
-def test_plan_execute_failure_preserves_exception_and_stops_tracing(monkeypatch):
+def test_plan_execute_failure_preserves_exception(monkeypatch):
     import fetchez.recipe as recipe_module
 
     failure = RuntimeError("engine failed")
@@ -751,10 +748,11 @@ def test_plan_execute_failure_preserves_exception_and_stops_tracing(monkeypatch)
 
     monkeypatch.setattr(recipe_module, "run_fetchez", fail)
     plan = PipelinePlan(config={}, modules=[], global_hooks=[])
+
     with pytest.raises(RuntimeError, match="engine failed") as caught:
         plan.execute()
+
     assert caught.value is failure
-    assert not recipe_module.tracemalloc.is_tracing()
 
 
 def test_recipe_run_yields_with_restored_cwd_and_resumes(
