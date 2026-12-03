@@ -1,0 +1,7 @@
+name: ausseabed-compilations
+description: AusSeabed regional and national bathymetry compilations
+modules:
+  - module: ausseabed
+    args:
+      source: compilation
+      product: bathymetry

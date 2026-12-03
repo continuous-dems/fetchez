@@ -1,0 +1,7 @@
+name: ausbathytopo
+description: Australian Bathymetry and Topography 2023
+modules:
+  - module: stac
+    args:
+      url: https://explorer.dea.ga.gov.au/stac
+      collections: ga_ausbathytopo250m_2023
