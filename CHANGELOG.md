@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.5 - 12-03-26]
 ### Added
 - Added `ibcao` and `ibcso` modules for polar bathymetry grids.
 - Added `ausseabed` module and related bundles.
