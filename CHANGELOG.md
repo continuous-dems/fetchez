@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added ibcao and ibcso modules for polar bathymetry grids.
 
 ### CHANGED
-- Removed tracemalloc from recipe.py `PipelinePlan.execute`
+- Removed automatic tracemalloc memory profiling from pipeline execution, eliminating allocation-tracing overhead during normal workflows. Memory profiling can be performed externally when needed.
 
 ## [0.13.4 - 12-02-26]
 ### Added
