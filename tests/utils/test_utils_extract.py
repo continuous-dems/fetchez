@@ -1,12 +1,16 @@
 # tests/test_utils_extract.py
 
 import multiprocessing
-from pathlib import Path
-
-import filelock
-from fetchez import utils
 import time
 import zipfile
+from contextlib import contextmanager
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+
+import filelock
+import pytest
+from fetchez import utils
 
 
 def _extract_worker(
@@ -56,38 +60,46 @@ def test_p_f_extract_is_safe_with_multiple_processes(tmp_path):
     assert not list(output_dir.glob(".*.tmp"))
 
 
-def _lock_worker(lock_path, started, finished):
-    started.set()
+def _report_lock_contention(acquire, blocked):
+    with pytest.raises(filelock.Timeout), acquire(timeout=0):
+        pass
+    blocked.set()
 
-    with filelock.FileLock(str(lock_path), timeout=10):
-        finished.set()
+
+@contextmanager
+def _hold_lock_until_contended(process, lock, blocked):
+    try:
+        with lock:
+            process.start()
+            assert blocked.wait(timeout=30), "Child did not observe lock contention"
+            yield
+
+        process.join(timeout=30)
+        assert process.exitcode == 0, "Child did not finish after lock release"
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=30)
+
+
+def _lock_worker(lock_path, blocked):
+    lock = filelock.FileLock(lock_path, timeout=30)
+    _report_lock_contention(lock.acquire, blocked)
+
+    with lock:
+        pass
 
 
 def test_filelock_blocks_across_processes(tmp_path):
     lock_path = tmp_path / "test.lock"
 
     ctx = multiprocessing.get_context("spawn")
-    started = ctx.Event()
-    finished = ctx.Event()
-
+    blocked = ctx.Event()
     lock = filelock.FileLock(str(lock_path))
+    process = ctx.Process(target=_lock_worker, args=(str(lock_path), blocked))
 
-    with lock:
-        process = ctx.Process(
-            target=_lock_worker,
-            args=(str(lock_path), started, finished),
-        )
-        process.start()
-
-        assert started.wait(timeout=2)
-
-        # Child should be blocked inside FileLock.
-        assert not finished.wait(timeout=0.25)
-
-    process.join(timeout=5)
-
-    assert process.exitcode == 0
-    assert finished.is_set()
+    with _hold_lock_until_contended(process, lock, blocked):
+        pass
 
 
 def _extract_worker2(
@@ -105,20 +117,20 @@ def _extract_worker2(
     result_queue.put(time.monotonic() - started)
 
 
-def _extract_worker3(
+def _extract_with_observed_lock(
     archive_path: str,
     output_dir: str,
-    started,
-    finished,
+    blocked,
 ) -> None:
-    started.set()
+    acquire = filelock.FileLock.acquire
 
-    utils.p_f_extract(
-        archive_path,
-        outdir=output_dir,
-    )
+    def observed_acquire(lock, *args, **kwargs):
+        _report_lock_contention(partial(acquire, lock), blocked)
+        return acquire(lock, *args, **kwargs)
 
-    finished.set()
+    # Report contention only when the extractor attempts to acquire the lock.
+    with patch.object(filelock.FileLock, "acquire", observed_acquire):
+        utils.p_f_extract(archive_path, outdir=output_dir)
 
 
 def test_p_f_extract_waits_for_existing_process_lock(tmp_path):
@@ -138,39 +150,21 @@ def test_p_f_extract_waits_for_existing_process_lock(tmp_path):
     )
 
     ctx = multiprocessing.get_context("spawn")
-    started = ctx.Event()
-    finished = ctx.Event()
-
+    blocked = ctx.Event()
     lock = filelock.FileLock(
         str(lock_path),
         timeout=10,
     )
+    process = ctx.Process(
+        target=_extract_with_observed_lock,
+        args=(str(archive_path), str(output_dir), blocked),
+    )
+    output_path = output_dir / "resource.dat"
 
-    with lock:
-        process = ctx.Process(
-            target=_extract_worker3,
-            args=(
-                str(archive_path),
-                str(output_dir),
-                started,
-                finished,
-            ),
-        )
-        process.start()
+    with _hold_lock_until_contended(process, lock, blocked):
+        assert not output_path.exists()
 
-        # The child has entered p_f_extract(), but should be blocked
-        # waiting for the lock.
-        assert started.wait(timeout=2)
-        assert not finished.wait(timeout=0.25)
-
-        # It should not have published the output while the lock is held.
-        assert not (output_dir / "resource.dat").exists()
-
-    process.join(timeout=10)
-
-    assert process.exitcode == 0
-    assert finished.is_set()
-    assert (output_dir / "resource.dat").read_bytes() == b"shared-cache test"
+    assert output_path.read_bytes() == b"shared-cache test"
 
 
 def test_p_f_extract_reuses_complete_existing_file(tmp_path):
