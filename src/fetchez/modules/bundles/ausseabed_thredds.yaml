@@ -1,0 +1,8 @@
+name: ausseabed-thredds
+description: Australian Bathymetry Reference Data at NCI
+modules:
+  - module: thredds
+    args:
+      url: https://thredds.nci.org.au/thredds/catalog/rr1/Bathymetry/http/bathymetry/catalog.xml
+      recursive: true
+      service: HTTPServer
