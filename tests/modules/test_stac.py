@@ -146,6 +146,45 @@ def test_run_uses_catalog_search(monkeypatch):
     assert "bbox" not in catalog.search.call_args.kwargs
 
 
+def test_full_item_cache_ignores_legacy_summary(monkeypatch, tmp_path):
+    import fetchez.modules.stac as stac_mod
+
+    item = FakeItem()
+    item.assets = {
+        "blue": FakeAsset("https://example.org/blue.tif"),
+        "scl": FakeAsset("https://example.org/scl.tif"),
+    }
+    full_item = {
+        "type": "Feature",
+        "id": item.id,
+        "assets": {key: {"href": asset.href} for key, asset in item.assets.items()},
+    }
+    monkeypatch.setattr(item, "to_dict", lambda: full_item, raising=False)
+    catalog = MagicMock()
+    catalog.search.return_value.items.return_value = [item]
+    monkeypatch.setattr(stac_mod, "pystac_client", SimpleNamespace())
+    monkeypatch.setattr(STACModule, "_open_catalog", lambda self: catalog)
+    options = dict(collections="test", assets="blue", outdir=tmp_path, use_cache=True)
+
+    summary = make_module(**options).run()
+    assert "stac_item" not in summary.results[0]["metadata"]
+
+    # Reproduce the older version, which accepted the argument but ignored it.
+    legacy = make_module(**options, include_item=True)
+    legacy.include_item = False
+    monkeypatch.setattr(legacy, "_generate_cache_key", legacy.module_id)
+    legacy.run()
+
+    full = make_module(**options, include_item=True).run()
+    (entry,) = full.results
+    assert entry["metadata"]["stac_asset"] == "blue"
+    assert entry["metadata"]["stac_item"] == full_item
+
+    cached = make_module(**options, include_item=True).run()
+    assert cached.results[0]["metadata"]["stac_item"] == full_item
+    assert catalog.search.call_count == 3
+
+
 def test_item_footprint_survives_discovery_cache_and_inventory(monkeypatch, tmp_path):
     import fetchez.modules.stac as stac_mod
 

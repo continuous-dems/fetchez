@@ -33,6 +33,7 @@ from shapely.errors import GEOSException
 from fetchez import cli
 from fetchez.modules import FetchModule
 from fetchez.spatial import normalize_geometry
+from fetchez.utils import str2bool
 
 try:
     import pystac_client
@@ -152,6 +153,7 @@ def _s3_public_url(href):
     ids="Optional item IDs, CSV/list.",
     sign="auto, planetary_computer, s3, or none.",
     data_type="Override inferred Fetchez entry type.",
+    include_item="Include the complete STAC Item in entry metadata.",
     limit="Maximum number of STAC items (not assets).",
 )
 class STACModule(FetchModule):
@@ -186,6 +188,7 @@ class STACModule(FetchModule):
         sign="auto",
         data_type=None,
         limit=500,
+        include_item=False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -216,6 +219,7 @@ class STACModule(FetchModule):
             raise ValueError("sign must be auto, none, planetary_computer or s3")
 
         self.data_type = data_type
+        self.include_item = str2bool(include_item)
         self.limit = int(limit)
         if self.limit <= 0:
             raise ValueError("limit must be positive")
@@ -229,6 +233,11 @@ class STACModule(FetchModule):
 
         if self.asset_keys and "all" in self.asset_keys and len(self.asset_keys) > 1:
             raise ValueError("assets=all cannot be combined with other keys")
+
+    def _generate_cache_key(self) -> str:
+        key = super()._generate_cache_key()
+        # Older releases included the argument in the key but cached only a summary.
+        return f"full_item_{key}" if self.include_item else key
 
     def _query_region(self):
         # Base class may create a global fallback; omit bbox when -R was not supplied.
@@ -395,6 +404,8 @@ class STACModule(FetchModule):
             "stac_roles": list(asset.roles or []),
             "stac_properties": dict(item.properties or {}),
         }
+        if self.include_item:
+            metadata["stac_item"] = item.to_dict()
         self.add_entry_to_results(
             url=href,
             dst_fn=dst_fn,
