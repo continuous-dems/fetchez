@@ -16,9 +16,9 @@ import click
 
 from fetchez.api import search_modifiers
 from fetchez.registry import ModifierRegistry
+from fetchez.utils.parsing import get_class_arguments
 from fetchez.cli.utils import (
     filter_registry,
-    get_class_arguments,
     group_registry_by_key,
     print_grouped_registry,
     FetchezMainGroup,
@@ -88,7 +88,7 @@ def modifiers_info(name):
         click.secho(f"Error: Modifier '{name}' not found.", fg="red")
         sys.exit(1)
 
-    click.secho(f"\n🪝 MODIFIER: {name}", fg="cyan", bold=True)
+    click.secho(f"\n MODIFIER: {name}", fg="cyan", bold=True)
     click.echo("=" * 60)
     click.echo(f"  Description : {meta.get('desc', 'N/A')}")
     click.echo(f"  Category    : {meta.get('category', 'N/A')}\n")

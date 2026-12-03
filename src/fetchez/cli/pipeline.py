@@ -3,7 +3,7 @@
 
 """
 fetchez.cli.pipeline
-~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~
 
 Build a fetchez pipeline.
 
@@ -13,6 +13,8 @@ Build a fetchez pipeline.
 
 import click
 import yaml
+import re
+from typing import get_args, get_origin
 from fetchez.recipe import Recipe
 from fetchez.registry import (
     ModuleRegistry,
@@ -26,13 +28,33 @@ from fetchez.utils import parse_hook_string, parse_arg_to_list
 from fetchez.cli.utils import (
     FetchezMainGroup,
     FetchezMainCommand,
+    DICT,
 )
+
+
+def type_contains_dict(tp) -> bool:
+    if tp is dict or get_origin(tp) is dict:
+        return True
+
+    return any(type_contains_dict(arg) for arg in get_args(tp))
 
 
 def add_options(options):
     def decorator(f):
         for opt in reversed(options or []):
-            f = click.option(opt[0], default=opt[2], help=opt[1])(f)
+            default = opt[2]
+            annotation = opt[3]
+
+            kwargs = {
+                "default": default,
+                "help": opt[1],
+            }
+
+            if isinstance(default, dict) or type_contains_dict(annotation):
+                kwargs["type"] = DICT
+
+            f = click.option(opt[0], **kwargs)(f)
+
         return f
 
     return decorator
@@ -62,6 +84,7 @@ def _component_cli_options(meta, exclude=None):
                 f"--{key.replace('_', '-')}",
                 val["desc"],
                 val["default"],
+                val.get("annotation"),
             ]
         )
 
@@ -98,6 +121,122 @@ def _parse_bundle_selectors(values):
     return selectors
 
 
+# A --set path is a dotted mapping path, with optional selectors on
+# component collections, e.g. modules[id=survey].hooks[name=filter].args.match.
+_SET_SEGMENT = re.compile(
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_-]*)(?:\[(?P<selector>id|name|module)=(?P<target>[^\[\]]+)\])?\Z"
+)
+_SET_COLLECTIONS = {"modules": "module", "hooks": "name", "global_hooks": "name"}
+
+
+def _split_set_expression(expression):
+    """Split PATH=VALUE at the first equals sign outside selectors."""
+    depth = 0
+    for index, character in enumerate(expression):
+        if character == "[":
+            depth += 1
+        elif character == "]":
+            depth -= 1
+            if depth < 0:
+                break
+        elif character == "=" and depth == 0:
+            if index == 0:
+                break
+            return expression[:index], expression[index + 1 :]
+    raise click.BadParameter(f"Invalid override {expression!r}; expected PATH=VALUE.")
+
+
+def _parse_set_path(path):
+    """Parse a dotted path without splitting dots inside [selectors]."""
+    pieces = []
+    depth = 0
+    start = 0
+    for index, character in enumerate(path):
+        if character == "[":
+            depth += 1
+        elif character == "]":
+            depth -= 1
+            if depth < 0:
+                raise click.BadParameter(f"Invalid --set path {path!r}: unmatched ']'.")
+        elif character == "." and depth == 0:
+            pieces.append(path[start:index])
+            start = index + 1
+    if depth != 0:
+        raise click.BadParameter(f"Invalid --set path {path!r}: unmatched '['.")
+    pieces.append(path[start:])
+
+    segments = []
+    for piece in pieces:
+        match = _SET_SEGMENT.fullmatch(piece)
+        if match is None:
+            raise click.BadParameter(f"Invalid --set path segment {piece!r}.")
+        key, selector, target = match.group("key", "selector", "target")
+        if selector is not None:
+            if key not in _SET_COLLECTIONS:
+                raise click.BadParameter(
+                    f"--set selector on {key!r} is not a component collection."
+                )
+            if selector not in ("id", _SET_COLLECTIONS[key]):
+                raise click.BadParameter(
+                    f"--set selector {selector!r} is invalid for {key!r}."
+                )
+            if not target.strip() or target != target.strip():
+                raise click.BadParameter(f"Invalid --set selector in {piece!r}.")
+        elif key in _SET_COLLECTIONS:
+            raise click.BadParameter(
+                f"--set collection {key!r} needs [id=...] or "
+                f"[{_SET_COLLECTIONS[key]}=...]."
+            )
+        segments.append((key, selector, target))
+    return segments
+
+
+def _parse_component_overrides(values):
+    """Translate repeated --set PATH=VALUE expressions into YAML overrides.
+
+    This only builds patches; apply_overrides() remains responsible for matching
+    targets, ambiguity handling, validation, and actual configuration merging.
+    """
+    overrides = {}
+    for expression in values or ():
+        path, raw_value = _split_set_expression(expression)
+        segments = _parse_set_path(path)
+        try:
+            value = yaml.safe_load(raw_value)
+        except yaml.YAMLError as exc:
+            raise click.BadParameter(
+                f"Invalid YAML value in --set {expression!r}: {exc}"
+            ) from exc
+
+        current = overrides
+        for index, (key, selector, target) in enumerate(segments):
+            last = index == len(segments) - 1
+            if selector is not None:
+                members = current.setdefault(key, [])
+                if not isinstance(members, list):
+                    raise click.BadParameter(f"Conflicting --set paths at {key!r}.")
+                member = next(
+                    (entry for entry in members if entry.get(selector) == target),
+                    None,
+                )
+                if member is None:
+                    member = {selector: target}
+                    members.append(member)
+                if last:
+                    raise click.BadParameter(
+                        f"--set must address a field within {key}[{selector}={target}]."
+                    )
+                current = member
+            elif last:
+                current[key] = value
+            else:
+                nested = current.setdefault(key, {})
+                if not isinstance(nested, dict):
+                    raise click.BadParameter(f"Conflicting --set paths at {key!r}.")
+                current = nested
+    return overrides
+
+
 def make_module_command(name, mod_meta):
     help_text = mod_meta.get("cli_help_text", f"Run the {name} module")
     mod_args = _component_cli_options(
@@ -121,10 +260,44 @@ def make_module_command(name, mod_meta):
     return dynamic_module_cmd
 
 
+# These examples appear in the help for every dynamically registered preset/bundle.
+# Keep the full syntax guide in hooks_and_presets.md and modules_and_bundles.md.
+_PRESET_OVERRIDE_HELP = """\b
+Selection and overrides:
+  --select name=checksum/audit
+  --set 'hooks[id=audit_report].args.file=report.json'
+  --set 'hooks[name=checksum].args.algo=sha512'
+
+--select filters preset hooks; --set changes fields on matching hooks.
+Selectors use [id=...] or [name=...]; IDs are preferred for duplicates.
+Repeat --set for multiple fields. Values use YAML types (true, 3, [a,b]).
+Quote PATH=VALUE in your shell. See Hooks & Presets documentation.
+"""
+
+_BUNDLE_OVERRIDE_HELP = """\b
+Selection and overrides:
+  --select module=nos_hydro
+  --set 'modules[id=hydro_surveys].args.weight=0.6'
+  --set 'modules[id=nautical_charts].hooks[id=chart_file_filter].args.match=.001'
+
+--select filters bundle modules; --set changes fields on matched members.
+Selectors use [id=...], [module=...] or [name=...] for hooks.
+IDs are preferred for repeated components. Repeat --set for more fields.
+Values use YAML types (true, 3, [a,b]). Quote PATH=VALUE in your shell.
+See Modules & Bundles documentation.
+"""
+
+
 def make_bundle_command(name, bundle_def):
     help_text = bundle_def.get("description", "")
 
-    @click.command(name=name, help=help_text, hidden=False, cls=FetchezMainCommand)
+    @click.command(
+        name=name,
+        help=help_text,
+        epilog=_BUNDLE_OVERRIDE_HELP,
+        hidden=False,
+        cls=FetchezMainCommand,
+    )
     @click.option("--weight", type=float, default=1.0)
     @click.option(
         "--select",
@@ -136,9 +309,17 @@ def make_bundle_command(name, bundle_def):
             "Slash-delimit multiple accepted values."
         ),
     )
+    @click.option(
+        "--set",
+        "set_values",
+        multiple=True,
+        metavar="PATH=VALUE",
+        help="Override a member: modules[id=NAME].args.KEY=VALUE (repeatable).",
+    )
     @click.option("--hook", multiple=True, help="Attach a processing hook")
-    def bundle_cmd(weight, select, hook):
+    def bundle_cmd(weight, select, set_values, hook):
         selectors = _parse_bundle_selectors(select)
+        overrides = _parse_component_overrides(set_values)
         parsed_hooks = [parse_hook_string(h) for h in hook]
         result = {
             "type": "module",
@@ -151,6 +332,8 @@ def make_bundle_command(name, bundle_def):
 
         if selectors:
             result["select"] = selectors
+        if overrides:
+            result["overrides"] = overrides
 
         return result
 
@@ -192,12 +375,34 @@ def make_preset_command(name, preset_def):
         help=help_text,
         hidden=False,
         cls=FetchezMainCommand,
+        epilog=_PRESET_OVERRIDE_HELP,
     )
-    def dynamic_preset_cmd():
-        return {
+    @click.option(
+        "--select",
+        type=str,
+        multiple=True,
+        metavar="KEY=VALUE",
+        help="Select preset hooks by configuration value (repeatable).",
+    )
+    @click.option(
+        "--set",
+        "set_values",
+        multiple=True,
+        metavar="PATH=VALUE",
+        help="Override a hook: hooks[id=NAME].args.KEY=VALUE (repeatable).",
+    )
+    def dynamic_preset_cmd(select, set_values):
+        result = {
             "type": "preset",
             "preset": name,
         }
+        selectors = _parse_bundle_selectors(select)
+        overrides = _parse_component_overrides(set_values)
+        if selectors:
+            result["select"] = selectors
+        if overrides:
+            result["overrides"] = overrides
+        return result
 
     return dynamic_preset_cmd
 
@@ -454,6 +659,10 @@ def pipeline_group(
       fetchez build audit tnm
       fetchez build tnm raster_warp --res 1s
       fetchez build -R <W/E/S/N> glob-tnm --select products=1m/1_9as
+      fetchez build charts audit-full --set 'hooks[id=audit_report].args.file=report.json'
+
+    For preset/bundle-specific --set and --select syntax, run:
+      fetchez build <preset-or-bundle> --help
 
     \b
     Use:

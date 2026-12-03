@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 
 """
-fetchez.cli.data_types
-~~~~~~~~~~~~~~~~
+fetchez.cli.detectors
+~~~~~~~~~~~~~~~~~~~~~
 
 Discoverability and documentation for fetchez data_type Detectors.
 
@@ -15,9 +15,9 @@ import sys
 import click
 
 from fetchez.registry import DetectorRegistry
+from fetchez.utils.parsing import get_class_arguments
 from fetchez.cli.utils import (
     filter_registry,
-    get_class_arguments,
     group_registry_by_key,
     print_grouped_registry,
     FetchezMainGroup,
@@ -96,7 +96,7 @@ def detectors_info(name):
         click.secho(f"Error: Detector '{name}' not found.", fg="red")
         sys.exit(1)
 
-    click.secho(f"\n🌐 DETECTOR: {name}", fg="cyan", bold=True)
+    click.secho(f"\n DETECTOR: {name}", fg="cyan", bold=True)
     click.echo("=" * 60)
     click.echo(f"  Description : {meta.get('desc', 'N/A')}")
     click.echo(f"  Category    : {meta.get('category', 'N/A')}\n")

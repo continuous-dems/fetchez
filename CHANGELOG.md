@@ -8,10 +8,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### ADDED
+- Added ibcao and ibcso modules for polar bathymetry grids.
+
+## [0.13.4 - 12-02-26]
+### Added
+- Added configurable recipe schema strictness using `strict` and `default_strict`, allowing validation findings to be reported as warnings without preventing recipe execution.
+- Added focused recipe validators for component references, dependencies, output collisions, parameters, and local paths.
+- Added support for advisory validation schemas, enabling diagnostic checks alongside strict workflow validation.
+- Expanded `fetchez recipes validate` to support recipe-declared schemas and additional CLI-selected validators.
+
+### Changed
+- Refactored recipe validation into smaller, independently configurable schemas with sensible strictness defaults.
+- Updated recipe compilation to distinguish blocking schema errors from non-strict validation warnings.
+- Updated parameter validation to reuse component argument metadata from the Fetchez registry instead of maintaining separate constructor introspection.
+- Improved schema handling for expanded recipes and dynamically modified workflows.
+- Retries now back off exponentially with full jitter (up to 5 minutes between attempts) instead of a short linear wait, so parallel processes no longer retry in lockstep, and the default number of tries is 10 (`core.DEFAULT_TRIES`), enough to outlast a short block by the remote host. A `Retry-After` header on a 429 is still honored.
+- Added a `tries` argument to `run_fetchez()` and `fetchez.get()` so callers can raise or lower the number of attempts per file.
+
+### Fixed
+- Prevented non-strict schema findings from unnecessarily aborting otherwise valid recipe executions.
+- Reset schema errors between validation runs to prevent stale findings from carrying into subsequent batch iterations.
+
+## [0.13.3 - 12-01-26]
+### Added
+- Added bundle and preset ID to cli `list` command.
+- Added repeatable `--set PATH=VALUE` options to `fetchez build` preset and bundle commands for targeted YAML configuration overrides.
+- Added `--select` support for preset commands, matching existing bundle member selection.
+- Added instance-aware CLI selectors for modules and hooks using explicit IDs or unique component names.
+- Added support for nested CLI overrides, automatic YAML value parsing, and combining multiple updates to the same component.
+- Expanded CLI help and documentation with override syntax references and examples.
+
+### Changed
+- Unified CLI preset and bundle customization around the existing YAML `overrides` and `select` mechanisms.
+- Improved validation and error messages for malformed override paths and selectors.
+- Added regression coverage for CLI override parsing and dynamic command configuration.
+
+## [0.13.2 - 12-30-26]
+### ADDED
+- Added generic YAML configuration overrides via apply_overrides() and YamlRegistry.resolve().
+- Added explicit overrides support for presets and bundles, including nested configuration overrides and targeted module/hook customization by instance ID.
+- Added strict validation for missing or ambiguous override targets.
+- Added optional instance IDs for global and module-local recipe hooks, supporting unique identification of repeated hook types.
+- Added PipelinePlan.global_hooks_by_id for accessing compiled global hooks by their instance IDs.
+- Added a sliderule module for optional server-side NASA ICESat-2 and GEDI processing through the SlideRule API, with spatial/temporal subsetting, configurable processing parameters, and GeoParquet output.
+- Added SlideRule acquisition support using serializable requests, deterministic output naming, local caching, and the standard Fetchez discovery/acquisition lifecycle.
+- Added native dictionary argument parsing for dynamically generated CLI commands, supporting JSON/YAML mappings and slash-delimited key=value syntax.
 - Validated discovery and acquisition of NASA ORNL DAAC lidar-derived topography products, including spatially filtered 1 m DTM GeoTIFFs, through the generic earthaccess module.
 - Include STAC item footprints in asset entries during discovery for spatial inventories.
 
 ### CHANGED
+- Unified YAML override and merging behavior across registries, supporting recursive configuration updates and preserving existing component definitions.
+- Retained backward compatibility with legacy args-based preset overrides and existing bundle inheritance behavior.
+- Expanded regression tests for configuration merging, nested overrides, component identity, and registry immutability.
+- Unified module and hook instance ID generation and validation through shared recipe utilities.
+- Improved collision handling and validation of explicit and automatically generated component IDs.
+- Preserved support for preconfigured Python component instances and their existing identities.
+- Added regression tests for component identity, duplicate IDs, runtime instances, and hook scoping.
+- Improved component argument metadata to preserve resolved Python type annotations for CLI argument handling.
+- Consolidated CLI-specific utilities under fetchez.cli.utils and reusable parsing functions under fetchez.utils.parsing, removing duplicate implementations and simplifying imports.
+- Improved handling of structured module and hook arguments when generating and exporting recipes from CLI pipelines.
 - Uodate the Sphinx 'module_table' to auto-generate module API docs and link to them from the Module Catalog table.
 - **Earthaccess:** Refactored NASA Earthdata acquisition to use a custom FetchModule.fetch_entry() implementation, enabling provider-aware authenticated downloads through the standard Fetchez lifecycle.
 - Added earthaccess-managed HTTPS sessions for Earthdata Login authentication and redirects, while preserving discovery-only workflows and compatibility with existing CMR search options.

@@ -1,3 +1,14 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+"""
+fetchez.recipes.schemas.validate_paths
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:copyright: (c) 2010-2026 Regents of the University of Colorado
+:license: MIT, see LICENSE for more details.
+"""
+
 from pathlib import Path
 from .base import BaseSchema
 
@@ -5,6 +16,7 @@ from .base import BaseSchema
 class CheckPaths(BaseSchema):
     name = "validate-paths"
     meta_desc = "Checks that critical path arguments resolve locally and flags broken absolute paths."
+    default_strict = False
 
     def validate(self, config):
         # The common keys that typically represent local file paths
