@@ -18,7 +18,6 @@ import yaml
 
 import inspect
 import logging
-import tracemalloc
 from pathlib import Path
 from dataclasses import dataclass
 from itertools import groupby
@@ -142,34 +141,16 @@ class PipelinePlan:
         elif context.plan is not self:
             raise ValueError("Execution context must reference this PipelinePlan")
 
-        tracing_started = not tracemalloc.is_tracing()
-
-        if tracing_started:
-            tracemalloc.start()
-
-        try:
-            return run_fetchez(
-                self.modules,
-                threads=self.threads,
-                global_hooks=self.global_hooks,
-                ignore_failures=self.ignore_failures,
-                context=context,
-                discover=True,
-                discover_only=self.discover_only,
-                inputs=inputs,
-            )
-
-        finally:
-            if tracing_started:
-                current, peak = tracemalloc.get_traced_memory()
-
-                logger.info(
-                    "Pipeline Memory Usage - Current: %.2f MB | Peak: %.2f MB",
-                    current / 10**6,
-                    peak / 10**6,
-                )
-
-                tracemalloc.stop()
+        return run_fetchez(
+            self.modules,
+            threads=self.threads,
+            global_hooks=self.global_hooks,
+            ignore_failures=self.ignore_failures,
+            context=context,
+            discover=True,
+            discover_only=self.discover_only,
+            inputs=inputs,
+        )
 
 
 @dataclass(frozen=True)
