@@ -22,6 +22,18 @@ fetchez build --discover-only --global-hook inventory:output=stac.geojson \
 Items with missing or invalid footprints can still yield entries. Use
 `--refresh` to get footprints for results cached before this change.
 
+## Keep the full Item with a selected asset
+
+Set `include_item: true` to put the complete STAC Item in
+`metadata.stac_item` on each selected asset entry. For example, Sentinel-2
+discovery can select only `blue` while a downstream step uses the Item to
+find the other bands and the scene classification mask.
+
+The default entry keeps the existing metadata summary. Full Items use a
+separate discovery cache so earlier summaries cannot be reused as full
+Items. Fetchez applies its normal URL handling to the selected asset entry.
+Links in the Item retain the values supplied by the catalog.
+
 ## CLI: Earth Search / Copernicus DEM
 
 ```sh
