@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### ADDED
 - Added ibcao and ibcso modules for polar bathymetry grids.
 
+### CHANGED
+- Removed tracemalloc from recipe.py `PipelinePlan.execute`
+
 ## [0.13.4 - 12-02-26]
 ### Added
 - Added configurable recipe schema strictness using `strict` and `default_strict`, allowing validation findings to be reported as warnings without preventing recipe execution.
