@@ -7,14 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### FIXED
-- `stream-init` passes the entry's `src_srs` (set by a module or by `set-srs`) to stream readers again, as it did before #471. Without it, a raster with no `.prj` (e.g. `usgs_ds487`'s ASCII grids with `set-srs: EPSG:26911+5703`) had no CRS, was judged outside the region and gave no points. An explicit reader `src_srs` still wins.
+### Added
+- Added `ibcao` and `ibcso` modules for polar bathymetry grids.
+- Added `ausseabed` module and related bundles.
 
-### ADDED
-- Added ibcao and ibcso modules for polar bathymetry grids.
-
-### CHANGED
+### Changed
+- Standardized `src_srs` as a common reader argument, with consistent precedence across explicit arguments, entry metadata, reader profiles, and native CRS discovery.
+- Added a common effective CRS interface to `BaseReader`, separating native CRS discovery from supplied CRS overrides.
 - Removed automatic tracemalloc memory profiling from pipeline execution, eliminating allocation-tracing overhead during normal workflows. Memory profiling can be performed externally when needed.
+
+### Fixed
+
+- Ensure source CRS overrides are consistently propagated to readers and reflected in downstream stream metadata.
+- Preserve entry CRS information across legacy and modern reader resolution paths.
+- Prevent duplicate CRS arguments when initializing readers from profiles.
+- `stream-init` passes the entry's `src_srs` (set by a module or by `set-srs`) to stream readers again, as it did before #471. Without it, a raster with no `.prj` (e.g. `usgs_ds487`'s ASCII grids with `set-srs: EPSG:26911+5703`) had no CRS, was judged outside the region and gave no points. An explicit reader `src_srs` still wins.
 
 ## [0.13.4 - 12-02-26]
 ### Added
