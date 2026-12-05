@@ -1,4 +1,9 @@
-"""Fetch complete feature collections from ArcGIS layers with integer object IDs."""
+"""
+fetchez.modules.arcgis_features
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Fetch complete feature collections from ArcGIS layers with integer object IDs.
+"""
 
 from hashlib import sha256
 import json
@@ -6,7 +11,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from filelock import FileLock
-from pyproj import CRS
 
 from fetchez import cli
 from fetchez.core import DEFAULT_TRIES, FetchError
@@ -85,8 +89,7 @@ class ArcGISFeatures(FetchModule):
             raise ValueError("ArcGIS batch_size must be between 1 and 200")
 
         super().__init__(**kwargs)
-        if CRS.from_user_input(self.wgs_region.srs or 4326) != CRS.from_epsg(4326):
-            self.wgs_region.warp(dst_srs="EPSG:4326")
+
         w, s, e, n = map(float, self.wgs_region.to_bbox())
         if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
             raise ValueError("ArcGIS requires nonwrapping longitude/latitude bounds")
@@ -170,7 +173,7 @@ class ArcGISFeatures(FetchModule):
         path = Path(entry["dst_fn"])
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(f"{path}.lock", timeout=300):
-            if path.exists() and self.use_cache:
+            if path.exists() and self.overwrite:
                 with path.open(encoding="utf-8") as stream:
                     data = json.load(stream)
                 meta = data.get("fetchez") if isinstance(data, dict) else None

@@ -59,6 +59,7 @@ class FetchModule:
         uncertainty=0.0,
         params=None,
         use_cache=True,
+        overwrite=False,
         **kwargs,
     ):
         self.region = src_region.copy() if src_region else None
@@ -66,44 +67,41 @@ class FetchModule:
         self.context = None
         self.instance_id = None
 
-        if self.region is not None and self.region.valid_p():
-            # Generate the WGS region for fetching
-            self.wgs_region = self.region.copy()
+        if self.region is None or not spatial.region_valid_p(self.region):
+            self.region = spatial.Region(-180, 180, -90, 90)
+            self.region.srs = "EPSG:4326"
 
-            if self.region.srs:
-                is_geographic = False
-                srs_str = str(self.region.srs).strip()
+        self.wgs_region = self.region.copy()
 
-                try:
-                    crs = pyproj.CRS.from_user_input(srs_str)
-                    is_geographic = crs.is_geographic
-                except Exception as e:
-                    logger.debug(f"PyProj failed to parse CRS '{srs_str}': {e}")
+        wgs84 = pyproj.CRS.from_epsg(4326)
+        src_crs = pyproj.CRS.from_user_input(self.wgs_region.srs or "EPSG:4326")
 
-                if not is_geographic:
-                    srs_upper = srs_str.upper()
-                    if any(
-                        x in srs_upper
-                        for x in ["4326", "4269", "+PROJ=LONGLAT", "GEOGCS"]
-                    ):
-                        is_geographic = True
+        if not src_crs.equals(wgs84, ignore_axis_order=True):
+            logger.debug(
+                "Transforming fetch region from %s to EPSG:4326",
+                src_crs.to_string(),
+            )
 
-                if not is_geographic:
-                    logger.info(
-                        f"Warping projected fetch region ({self.region.srs}) to EPSG:4326 for API queries..."
-                    )
-                    try:
-                        self.wgs_region.warp(dst_srs="EPSG:4326")
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to warp region to WGS84: {e}. APIs may fail."
-                        )
+            try:
+                self.wgs_region.warp(dst_srs="EPSG:4326")
+            except Exception as exc:
+                raise ValueError(
+                    f"Unable to transform fetch region "
+                    f"from {src_crs.to_string()} to EPSG:4326"
+                ) from exc
+
+        self.wgs_region.srs = "EPSG:4326"
 
         self.outdir = outdir
         self.params = params or {}
         self.status = 0
         self.results = []
+        # use_cache controls reuse of discovered entries.
+        # overwrite controls replacement of acquired data.
+        # Custom acquisition implementations should respect the
+        # latter independently of the former.
         self.use_cache = use_cache
+        self.overwrite = overwrite
         # A module sets this when discovery failed without raising (for
         # example an API outage). The results are then not an answer and
         # `_cached_run` will not cache them.
@@ -255,6 +253,7 @@ class FetchModule:
             "results",
             "status",
             "use_cache",
+            "overwtie",
         }
     )
 
@@ -557,6 +556,7 @@ class FetchModule:
             else:
                 status = fetch.fetch_file(
                     entry["dst_fn"],
+                    overwrite=self.overwrite,
                     check_size=check_size,
                     tries=retries,
                     verbose=verbose,
