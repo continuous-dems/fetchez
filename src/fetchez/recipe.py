@@ -1183,7 +1183,8 @@ class Recipe:
             if isinstance(mod.get("module"), FetchModule):
                 continue
             if context.refresh:
-                mod.setdefault("args", {})["use_cache"] = False
+                # mod.setdefault("args", {})["use_cache"] = False
+                mod.setdefault("args", {})["refresh"] = True
             if overwrite is not None:
                 mod.setdefault("args", {})["overwrite"] = overwrite
             if context.shared_cache and mod.get("module") not in [

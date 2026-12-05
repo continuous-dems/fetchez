@@ -60,6 +60,7 @@ class FetchModule:
         params=None,
         use_cache=True,
         overwrite=False,
+        refresh=False,
         **kwargs,
     ):
         self.wgs_region = None
@@ -97,8 +98,10 @@ class FetchModule:
         # overwrite controls replacement of acquired data.
         # Custom acquisition implementations should respect the
         # latter independently of the former.
+        # refresh updates the cache from the modules run()
         self.use_cache = use_cache
         self.overwrite = overwrite
+        self.refresh = refresh
         # A module sets this when discovery failed without raising (for
         # example an API outage). The results are then not an answer and
         # `_cached_run` will not cache them.
@@ -244,6 +247,7 @@ class FetchModule:
             "status",
             "use_cache",
             "overwrite",
+            "refresh",
         }
     )
 
@@ -421,14 +425,14 @@ class FetchModule:
         cache_key = self._generate_cache_key()
         cache_file = Path(cache_dir) / f"{self.name}_{cache_key}.json"
 
-        if cache_file.exists():
+        if cache_file.exists() and not self.refresh:
             try:
                 file_age_days = floor(
                     (time.time() - cache_file.stat().st_mtime) / 86400
                 )
                 if file_age_days > 14:
                     logger.info(
-                        f"[{self.name}] Using cached API response from {file_age_days} days ago."
+                        f"[{self.name}] Reusing cached API response from {file_age_days} days ago."
                     )
 
                 with open(cache_file, "r", encoding="utf-8") as f:
@@ -457,7 +461,16 @@ class FetchModule:
                 logger.warning(f"[{self.name}] Cache corrupted, ignoring: {e}")
 
         # Cache file didn't exist, so we create a new one here.
-        logger.debug(f"[{self.name}] Querying remote API...")
+        if self.refresh:
+            logger.debug(
+                "[%s] Refreshing discovery snapshot.",
+                self.name,
+            )
+        else:
+            logger.debug(
+                "[%s] Querying remote API.",
+                self.name,
+            )
         self._original_run()
 
         if getattr(self, "_discovery_failed", False):
