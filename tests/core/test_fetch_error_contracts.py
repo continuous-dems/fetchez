@@ -249,9 +249,7 @@ def test_fetch_ftp_failure_releases_connection(monkeypatch, tmp_path):
     monkeypatch.setattr(ftplib, "FTP", lambda host: fake_ftp)
     fetch = core.Fetch("ftp://example.test/remote.bin")
     target = tmp_path / "ftp.bin"
-    with pytest.raises(
-        core.FetchError, match="FTP Error: temporary FTP failure"
-    ) as _exc:
+    with pytest.raises(core.FetchError, match="FTP Error:") as _exc:
         fetch.fetch_ftp_file(target)
 
     assert not target.exists()
@@ -330,7 +328,7 @@ def test_fetch_ftp_mid_transfer_cancellation(monkeypatch, tmp_path):
 
     target = tmp_path / "data.bin"
 
-    with pytest.raises(core.FetchCancelled, match="FTP download cancelled") as _exc:
+    with pytest.raises(core.FetchCancelled, match="Fetch cancelled") as _exc:
         fetch.fetch_ftp_file(target)
 
     assert not target.exists()

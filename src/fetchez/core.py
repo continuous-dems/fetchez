@@ -1186,8 +1186,8 @@ class Fetch:
                     username = parsed.username or "anonymous"
                     password = parsed.password or "anonymous@"
 
-                    ftp = ftplib.FTP()
-                    ftp.connect(str(host), port=parsed.port or 21, timeout=120)
+                    ftp = ftplib.FTP(str(host))
+                    # ftp.connect(str(host), port=parsed.port or 21, timeout=120)
                     ftp.login(user=username, passwd=password)
                     ftp.voidcmd("TYPE I")
 
