@@ -100,10 +100,20 @@ def test_recipe_overwrite_precedence(runtime, global_setting, local, expected):
 
 def test_recipe_refresh_does_not_override_acquisition():
     recipe = Recipe.from_dict(
-        {"modules": [{"module": HttpDataset, "args": {"url": URL}}]}
+        {
+            "modules": [
+                {
+                    "module": HttpDataset,
+                    "args": {"url": URL},
+                }
+            ]
+        }
     )
+
     plan = recipe.compile(RecipeContext(refresh=True))
-    assert plan.modules[0].use_cache is False
+
+    assert plan.modules[0].use_cache is True
+    assert plan.modules[0].refresh is True
     assert plan.modules[0].overwrite is False
 
 
