@@ -46,6 +46,8 @@ class FetchModule:
     # The kinds of data entries this module can provide.
     meta_provides: List[Any] = []
 
+    cache_discovery = True
+
     def __init__(
         self,
         src_region=None,
@@ -409,7 +411,7 @@ class FetchModule:
         """Intercepts run() to check the cache before querying remote APIs."""
 
         self._discovery_failed = False
-        if not self.use_cache:
+        if not self.use_cache or not self.cache_discovery:
             return self._original_run()
 
         cache_dir = Path(self._outdir) / ".fetchez_cache"
