@@ -17,6 +17,7 @@ from fetchez.core import DEFAULT_TRIES, FetchError
 from fetchez.modules import FetchModule
 from fetchez.utils import atomic_output
 from fetchez.utils.identity import canonical_json
+from fetchez.entry import set_contribution_id
 
 
 def _digest(value):
@@ -90,17 +91,40 @@ class ArcGISFeatures(FetchModule):
 
         super().__init__(**kwargs)
 
-        w, s, e, n = map(float, self.wgs_region.to_bbox())
-        if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
-            raise ValueError("ArcGIS requires nonwrapping longitude/latitude bounds")
-        self.request = {"url": self.url, "where": self.where, "bbox": [w, s, e, n]}
+        if not self.wgs_region.is_geographic_envelope():
+            raise ValueError(
+                "ArcGIS requires a valid, nonwrapping longitude/latitude envelope"
+            )
+
+        self.request = {
+            "url": self.url,
+            "where": self.where,
+            "bbox": list(self.wgs_region.to_bbox()),
+        }
 
     def run(self):
         self.results = []
-        name = f"features_{_digest(self.request)[:24]}.geojson"
+
+        request_id = _digest(self.request)
+        name = f"features_{request_id[:24]}.geojson"
+
         self.add_entry_to_results(
-            self.url, name, "vector", hdatum="EPSG:4326", format="GeoJSON"
+            self.url,
+            name,
+            "vector",
+            hdatum="EPSG:4326",
+            format="GeoJSON",
+            metadata={
+                "arcgis_request": self.request.copy(),
+            },
         )
+
+        set_contribution_id(
+            self.results[-1],
+            "arcgis_request",
+            request_id,
+        )
+
         return self
 
     def _collect(self, client, retries):

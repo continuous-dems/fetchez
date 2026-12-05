@@ -23,8 +23,6 @@ from pathlib import Path
 from math import floor
 from typing import List, Dict, Any, Mapping
 
-import pyproj
-
 from fetchez import spatial
 from fetchez.entry import serialize_entry, deserialize_entry
 from fetchez import utils
@@ -62,35 +60,32 @@ class FetchModule:
         overwrite=False,
         **kwargs,
     ):
-        self.region = src_region.copy() if src_region else None
         self.wgs_region = None
         self.context = None
         self.instance_id = None
 
-        if self.region is None or not spatial.region_valid_p(self.region):
-            self.region = spatial.Region(-180, 180, -90, 90)
-            self.region.srs = "EPSG:4326"
+        self.region = src_region.copy() if src_region is not None else None
+
+        if self.region is None:
+            self.region = spatial.Region(
+                -180,
+                180,
+                -90,
+                90,
+                srs="EPSG:4326",
+            )
+        elif not self.region.valid_p():
+            raise ValueError(f"Invalid source region: {self.region}")
 
         self.wgs_region = self.region.copy()
+        self.wgs_region.srs = self.wgs_region.srs or "EPSG:4326"
 
-        wgs84 = pyproj.CRS.from_epsg(4326)
-        src_crs = pyproj.CRS.from_user_input(self.wgs_region.srs or "EPSG:4326")
-
-        if not src_crs.equals(wgs84, ignore_axis_order=True):
-            logger.debug(
-                "Transforming fetch region from %s to EPSG:4326",
-                src_crs.to_string(),
-            )
-
-            try:
-                self.wgs_region.warp(dst_srs="EPSG:4326")
-            except Exception as exc:
-                raise ValueError(
-                    f"Unable to transform fetch region "
-                    f"from {src_crs.to_string()} to EPSG:4326"
-                ) from exc
-
-        self.wgs_region.srs = "EPSG:4326"
+        try:
+            self.wgs_region.warp(dst_srs="EPSG:4326")
+        except Exception as exc:
+            raise ValueError(
+                f"Unable to normalize fetch region to WGS84: {self.region}"
+            ) from exc
 
         self.outdir = outdir
         self.params = params or {}

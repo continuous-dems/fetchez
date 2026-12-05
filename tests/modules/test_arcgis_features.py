@@ -101,6 +101,10 @@ def test_arcgis_recipe_and_cache(run_recipe, stub_arcgis):
     assert result.exit_code == 0, result.output
     assert calls == ["inventory", [4, 7], [9]]
 
+    result = run("--refresh")
+    assert result.exit_code == 0, result.output
+    assert calls == ["inventory", [4, 7], [9]]
+
     source["features"][0]["properties"]["name"] = "Changed"
     path.write_text(json.dumps(source), encoding="utf-8")
     result = run()
@@ -108,7 +112,13 @@ def test_arcgis_recipe_and_cache(run_recipe, stub_arcgis):
     assert "Invalid ArcGIS cache entry" in result.output
 
     result = run("--refresh")
+    assert result.exit_code == 1, result.output
+    assert "--overwrite" in result.output
+    assert calls == ["inventory", [4, 7], [9]]
+
+    result = run("--overwrite")
     assert result.exit_code == 0, result.output
+    assert calls == ["inventory", [4, 7], [9]] * 2
     restored = json.loads(path.read_text(encoding="utf-8"))
     assert restored["features"] == [feature(4), feature(7), feature(9)]
 
@@ -148,3 +158,63 @@ def test_arcgis_rejects_incomplete_batch(run_recipe, stub_arcgis, returned_ids):
     assert result.exit_code == 1, result.output
     assert "does not match the requested object IDs" in result.output
     assert not list(cache.rglob("*.geojson"))
+
+
+def test_failed_overwrite_preserves_previous_collection(run_recipe, stub_arcgis):
+    run, cache = run_recipe
+    valid = True
+
+    def response(params):
+        if params.get("returnIdsOnly") == "true":
+            return {"objectIdFieldName": "OBJECTID", "objectIds": [4]}
+        return {"type": "FeatureCollection", "features": [feature(4)] if valid else []}
+
+    stub_arcgis(response)
+    result = run()
+    assert result.exit_code == 0, result.output
+    (path,) = cache.rglob("*.geojson")
+    before = path.read_bytes()
+    valid = False
+    result = run("--overwrite")
+    assert result.exit_code != 0, result.output
+    assert path.read_bytes() == before
+
+
+def test_arcgis_request_identity(tmp_path):
+    from fetchez.entry import dataset_id, entry_id, source_id
+    from fetchez.modules.arcgis_features import ArcGISFeatures
+    from fetchez.spatial import Region
+
+    def discover(bounds, where="1=1"):
+        module = ArcGISFeatures(
+            url=LAYER,
+            where=where,
+            src_region=Region(*bounds),
+            outdir=tmp_path,
+            use_cache=False,
+        )
+        module.run()
+        return module.results[0]
+
+    first = discover((-71, -70, 42, 43))
+    same = discover((-71, -70, 42, 43))
+    other_region = discover((-70, -69, 42, 43))
+    other_where = discover((-71, -70, 42, 43), "OBJECTID > 10")
+    assert entry_id(first) == entry_id(same)
+    assert dataset_id(first) == dataset_id(same)
+    for other in (other_region, other_where):
+        assert source_id(first) == source_id(other)
+        assert dataset_id(first) != dataset_id(other)
+        assert entry_id(first) != entry_id(other)
+        assert first["dst_fn"] != other["dst_fn"]
+
+
+@pytest.mark.parametrize(
+    "bounds", [(170, -170, -10, 10), (170, 190, -10, 10), (-71, -70, 89, 91)]
+)
+def test_arcgis_rejects_invalid_envelope(bounds):
+    from fetchez.modules.arcgis_features import ArcGISFeatures
+    from fetchez.spatial import Region
+
+    with pytest.raises(ValueError):
+        ArcGISFeatures(url=LAYER, src_region=Region(*bounds))
