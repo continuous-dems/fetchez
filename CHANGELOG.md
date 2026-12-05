@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Fetch.fetch_ftp_file` now uses `atomic_output` for outputs.
 - Acquisition overwrite settings are excluded from module identity and discovery cache keys.
 - Distinct ArcGIS feature queries against the same layer no longer share the same logical dataset identity.
 
