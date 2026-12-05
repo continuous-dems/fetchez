@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Independent acquisition overwrite policy, exposed through `FetchModule`, the CLI (`--overwrite/--no-overwrite`), Python API, and recipe execution configuration.
+- Independent batch resumption policy (`resume`, `--resume/--no-resume`), allowing completed batches to be reprocessed without reacquiring source data.
+- `Region.is_geographic_envelope()` for validating conventional, nonwrapping longitude/latitude bounding boxes.
+- Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
+
+### Changed
+
+- Clarified the separation between discovery caching (`use_cache`/`--refresh`), acquisition overwriting, and batch resumption.
+- `FetchModule.wgs_region` now consistently uses EPSG:4326, preserving the original source region and CRS.
+- Improved region validation and CRS transformation error handling, including rejection of nonfinite coordinates and preservation of region state when transformations fail.
+- Explicitly invalid source regions now raise an error rather than defaulting to global coverage.
+- Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
+
+### Fixed
+
+- Acquisition overwrite settings are excluded from module identity and discovery cache keys.
+- Distinct ArcGIS feature queries against the same layer no longer share the same logical dataset identity.
+
+### Breaking Changes
+
+- `Recipe.run(overwrite=True)` no longer controls batch resumption. Use `Recipe.run(resume=False)` to rerun completed batches. The `overwrite` argument now controls replacement of acquired source data.
+
 ## [0.13.5 - 12-03-26]
 ### Added
 - Added `ibcao` and `ibcso` modules for polar bathymetry grids.
