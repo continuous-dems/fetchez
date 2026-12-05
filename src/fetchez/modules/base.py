@@ -615,35 +615,39 @@ class FetchModule:
             helper constructs a Fetch instance associated with the current
             execution cancellation event.
         """
+        parsed_url = urllib.parse.urlparse(entry["url"])
+
+        fetch = self.make_fetch(
+            entry["url"],
+            headers=self.headers,
+            auth=getattr(self, "auth", None),
+        )
+
         try:
-            parsed_url = urllib.parse.urlparse(entry["url"])
-
-            fetch = self.make_fetch(
-                entry["url"],
-                headers=self.headers,
-                auth=getattr(self, "auth", None),
-            )
-
-            if parsed_url.scheme == "ftp":
-                status = fetch.fetch_ftp_file(entry["dst_fn"], overwrite=self.overwrite)
-            else:
-                status = fetch.fetch_file(
-                    entry["dst_fn"],
-                    overwrite=self.overwrite,
-                    check_size=check_size,
-                    tries=retries,
-                    verbose=verbose,
-                )
+            with fetch.session:
+                if parsed_url.scheme == "ftp":
+                    status = fetch.fetch_ftp_file(
+                        entry["dst_fn"],
+                        overwrite=self.overwrite,
+                    )
+                else:
+                    status = fetch.fetch_file(
+                        entry["dst_fn"],
+                        overwrite=self.overwrite,
+                        check_size=check_size,
+                        tries=retries,
+                        verbose=verbose,
+                    )
 
             entry["status"] = status
+            return status
 
         except FetchCancelled:
             raise
-        except Exception as exc:
-            logger.error("Fetch failed for %s: %s", entry["url"], exc)
-            entry["status"] = -1
 
-        return entry["status"]
+        except Exception:
+            entry["status"] = -1
+            raise
 
     def add_entry_to_results(self, url: str, dst_fn: str, data_type: Any, **kwargs):
         """Add fetch entries to `results`.
