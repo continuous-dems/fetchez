@@ -155,13 +155,6 @@ class FetchModule:
         self.internal_hooks = []
         self.external_hooks = hook if hook else []
 
-        # Default to the whole world if the region is invalid or missing.
-        # Note: This will result in massive downloads for global datasets!
-        if self.region is None or not spatial.region_valid_p(self.region):
-            self.region = spatial.Region(-180, 180, -90, 90)
-            self.region.srs = "EPSG:4326"
-            self.wgs_region = self.region.copy()
-
         self.silent = logger.getEffectiveLevel() > logging.INFO
 
         self._original_run = self.run
@@ -253,7 +246,7 @@ class FetchModule:
             "results",
             "status",
             "use_cache",
-            "overwtie",
+            "overwrite",
         }
     )
 
@@ -552,7 +545,7 @@ class FetchModule:
             )
 
             if parsed_url.scheme == "ftp":
-                status = fetch.fetch_ftp_file(entry["dst_fn"])
+                status = fetch.fetch_ftp_file(entry["dst_fn"], overwrite=self.overwrite)
             else:
                 status = fetch.fetch_file(
                     entry["dst_fn"],

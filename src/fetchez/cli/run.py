@@ -216,6 +216,8 @@ def run_recipe(
                 refresh=refresh,
                 ignore_failures=ignore_failures,
                 discover_only=discover_only,
+                resume=resume,
+                overwrite=overwrite,
             )
         ]
 

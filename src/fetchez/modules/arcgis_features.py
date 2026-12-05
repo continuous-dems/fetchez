@@ -173,7 +173,7 @@ class ArcGISFeatures(FetchModule):
         path = Path(entry["dst_fn"])
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(f"{path}.lock", timeout=300):
-            if path.exists() and self.overwrite:
+            if path.exists() and not self.overwrite:
                 with path.open(encoding="utf-8") as stream:
                     data = json.load(stream)
                 meta = data.get("fetchez") if isinstance(data, dict) else None
@@ -186,7 +186,7 @@ class ArcGISFeatures(FetchModule):
                     != _receipt(data["features"], meta["object_id_field"], self.request)
                 ):
                     raise FetchError(
-                        f"Invalid ArcGIS cache entry: {path}. Rerun with --refresh."
+                        f"Invalid ArcGIS cache entry: {path}. Rerun with --overwrite."
                     )
             else:
                 client = self.make_fetch(self.url)

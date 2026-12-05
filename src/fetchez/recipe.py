@@ -579,6 +579,11 @@ class Recipe:
         elif execution.get("overwrite") is False:
             cmd_parts.append("--no-overwrite")
 
+        if execution.get("resume") is True:
+            cmd_parts.append("--resume")
+        elif execution.get("resume") is False:
+            cmd_parts.append("--no-resume")
+
         # Global Hooks
         for hook in self.config.get("global_hooks", []):
             hook_name = hook.get("name") or hook.get("preset")
@@ -1426,7 +1431,7 @@ class Recipe:
         execution = self.config.get("execution", {})
 
         effective_resume = execution.get("resume", True) if resume is None else resume
-        if state_file.exists() and not effective_resume:
+        if state_file.exists() and effective_resume:
             try:
                 with open(state_file, "r") as f:
                     completed_tiles = json.load(f)
@@ -1434,7 +1439,7 @@ class Recipe:
                 pass
 
         for target_region, batch_name in self._iter_batches():
-            if batch_name and batch_name in completed_tiles and not effective_resume:
+            if batch_name and batch_name in completed_tiles and effective_resume:
                 logger.info(
                     f"Skipping completed tile: {batch_name} (use --no-resume to force)"
                 )
