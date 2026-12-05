@@ -551,84 +551,60 @@ class FetchModule:
         retries=DEFAULT_TRIES,
         verbose=True,
     ):
-        """Acquire or materialize a single discovered data entry.
+        """Download or generate a single discovered data entry.
 
-        The default implementation supports ordinary HTTP(S), FTP, and
-        local file resources using :class:`fetchez.core.Fetch`.
+        By default, this handles standard HTTP(S), FTP, and local files using
+        :class:`fetchez.core.Fetch`. Subclasses can override it for custom
+        workflows like authenticated downloads, remote subsetting, server-side
+        processing, or dynamically generated datasets.
 
-        Subclasses may override this method to implement custom acquisition
-        mechanisms, such as authenticated downloads, remote subsetting,
-        server-side processing, or dynamically generated datasets.
-
-        Acquisition is executed after discovery and manifest hooks, and
-        before file and stream processing hooks. Entries may originate
-        from a persistent discovery cache, so custom acquisition should
-        not depend on transient state created during ``run()``.
+        This method runs after discovery and manifest hooks, and before
+        file/stream processing hooks. Because entries may be loaded from a
+        saved discovery cache, do not rely on temporary state created in
+        ``run()``.
 
         Args:
-            entry (dict):
-                The discovered entry to acquire. Normally contains
-                ``url``, ``dst_fn``, ``data_type``, and metadata.
-                Additional serializable fields may describe custom
-                acquisition operations.
-            check_size (bool):
-                Whether to perform size or basic output integrity checks.
-                Implementations may perform additional format-specific
-                validation regardless of this setting.
-            retries (int):
-                Maximum number of acquisition attempts where retrying
-                is supported by the acquisition mechanism.
-            verbose (bool):
-                Whether to display acquisition progress.
+            entry (dict): The entry to fetch. Typically includes ``url``,
+                ``dst_fn``, ``data_type``, and metadata, plus any custom
+                serializable fields your subclass needs.
+            check_size (bool): Whether to run basic size and integrity checks.
+                Subclasses may still run extra format-specific checks.
+            retries (int): Maximum number of attempts, if retrying is supported.
+            verbose (bool): Whether to display download progress.
 
         Returns:
-            int:
-                Zero on successful acquisition or successful reuse of
-                an existing artifact.
+            int: ``0`` if the file was successfully fetched or an existing
+            valid file was reused.
 
         Raises:
-            FetchError:
-                If the resource cannot be successfully acquired or
-                validated.
-            FetchCancelled:
-                If acquisition is cancelled.
+            FetchError: If fetching or validation fails.
+            FetchCancelled: If the operation is cancelled.
 
         Notes:
-            Custom implementations should:
+            When overriding this method, follow these guidelines:
 
-            - Materialize the requested resource at ``entry["dst_fn"]``,
-              unless implementing an explicitly supported nonlocal
-              acquisition mechanism.
-            - Respect ``self.overwrite`` when deciding whether to reuse
-              or replace an existing artifact. ``self.use_cache`` controls
-              discovery caching only.
-            - Reuse valid existing artifacts without unnecessary network
-              requests when overwrite is disabled.
-            - Acquire into temporary output and atomically publish the
-              completed artifact. Existing valid artifacts must not be
-              removed or corrupted by failed or cancelled acquisitions.
-            - Use destination-specific locking where concurrent workers
-              may acquire the same resource.
-            - Check ``self.context.cancelled`` when a context is available,
-              particularly during long-running operations and before
-              publishing output.
-            - Propagate ``FetchCancelled`` without converting cancellation
-              into an ordinary acquisition failure.
-            - Return zero and set ``entry["status"] = 0`` only after
-              successful acquisition or validated reuse.
-            - Raise an exception on failure rather than reporting success
-              for an incomplete or invalid artifact.
-            - Preserve entry identity and discovery metadata, supplementing
-              metadata with acquisition information where appropriate.
-
-            This method may be called concurrently for different entries.
-            Implementations using clients with shared mutable state must
-            provide appropriate synchronization.
-
-            The ``fetchez.utils.atomic_output`` context manager is
-            recommended for atomic file publication. The ``make_fetch()``
-            helper constructs a Fetch instance associated with the current
-            execution cancellation event.
+            - **Output location:** Save the result to ``entry["dst_fn"]``
+              (unless using an explicitly supported non-local mechanism).
+            - **Overwriting & reuse:** Respect ``self.overwrite``. When it is
+              ``False``, reuse valid existing files without making network
+              requests. (``self.use_cache`` applies to discovery caching only.)
+            - **Safe writes:** Write to a temporary file first and move it into
+              place atomically so failed or cancelled runs never corrupt
+              existing files. Use ``fetchez.utils.atomic_output`` for this.
+            - **Concurrency:** This method may run concurrently for different
+              entries. Synchronize any shared client state, and lock by
+              destination path if multiple workers could target the same file.
+            - **Cancellation:** Check ``self.context.cancelled`` (when
+              available) during long operations and before saving output. Let
+              ``FetchCancelled`` propagate rather than wrapping it as a regular
+              error. Use ``self.make_fetch()`` to create a ``Fetch`` instance
+              already wired to the current cancellation event.
+            - **Status & errors:** Only return ``0`` and set
+              ``entry["status"] = 0`` after a verified success or reuse. Raise
+              an exception on failure instead of returning success for partial
+              or invalid output.
+            - **Metadata:** Keep the entry's original identity and discovery
+              metadata intact; add new fields rather than replacing them.
         """
         parsed_url = urllib.parse.urlparse(entry["url"])
 
