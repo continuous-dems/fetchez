@@ -529,7 +529,92 @@ class FetchModule:
             **kwargs,
         )
 
-    def fetch_entry(self, entry, check_size=True, retries=DEFAULT_TRIES, verbose=True):
+    def fetch_entry(
+        self,
+        entry,
+        check_size=True,
+        retries=DEFAULT_TRIES,
+        verbose=True,
+    ):
+        """Acquire or materialize a single discovered data entry.
+
+        The default implementation supports ordinary HTTP(S), FTP, and
+        local file resources using :class:`fetchez.core.Fetch`.
+
+        Subclasses may override this method to implement custom acquisition
+        mechanisms, such as authenticated downloads, remote subsetting,
+        server-side processing, or dynamically generated datasets.
+
+        Acquisition is executed after discovery and manifest hooks, and
+        before file and stream processing hooks. Entries may originate
+        from a persistent discovery cache, so custom acquisition should
+        not depend on transient state created during ``run()``.
+
+        Args:
+            entry (dict):
+                The discovered entry to acquire. Normally contains
+                ``url``, ``dst_fn``, ``data_type``, and metadata.
+                Additional serializable fields may describe custom
+                acquisition operations.
+            check_size (bool):
+                Whether to perform size or basic output integrity checks.
+                Implementations may perform additional format-specific
+                validation regardless of this setting.
+            retries (int):
+                Maximum number of acquisition attempts where retrying
+                is supported by the acquisition mechanism.
+            verbose (bool):
+                Whether to display acquisition progress.
+
+        Returns:
+            int:
+                Zero on successful acquisition or successful reuse of
+                an existing artifact.
+
+        Raises:
+            FetchError:
+                If the resource cannot be successfully acquired or
+                validated.
+            FetchCancelled:
+                If acquisition is cancelled.
+
+        Notes:
+            Custom implementations should:
+
+            - Materialize the requested resource at ``entry["dst_fn"]``,
+              unless implementing an explicitly supported nonlocal
+              acquisition mechanism.
+            - Respect ``self.overwrite`` when deciding whether to reuse
+              or replace an existing artifact. ``self.use_cache`` controls
+              discovery caching only.
+            - Reuse valid existing artifacts without unnecessary network
+              requests when overwrite is disabled.
+            - Acquire into temporary output and atomically publish the
+              completed artifact. Existing valid artifacts must not be
+              removed or corrupted by failed or cancelled acquisitions.
+            - Use destination-specific locking where concurrent workers
+              may acquire the same resource.
+            - Check ``self.context.cancelled`` when a context is available,
+              particularly during long-running operations and before
+              publishing output.
+            - Propagate ``FetchCancelled`` without converting cancellation
+              into an ordinary acquisition failure.
+            - Return zero and set ``entry["status"] = 0`` only after
+              successful acquisition or validated reuse.
+            - Raise an exception on failure rather than reporting success
+              for an incomplete or invalid artifact.
+            - Preserve entry identity and discovery metadata, supplementing
+              metadata with acquisition information where appropriate.
+
+            This method may be called concurrently for different entries.
+            Implementations using clients with shared mutable state must
+            provide appropriate synchronization.
+
+            The ``fetchez.utils.atomic_output`` context manager is
+            recommended for atomic file publication. The ``make_fetch()``
+            helper constructs a Fetch instance associated with the current
+            execution cancellation event.
+        """
         try:
             parsed_url = urllib.parse.urlparse(entry["url"])
 
