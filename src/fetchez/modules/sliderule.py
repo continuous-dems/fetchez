@@ -22,14 +22,14 @@ import hashlib
 import json
 import logging
 import os
-import tempfile
 import threading
 from pathlib import Path
 
 import filelock
 
 from fetchez import cli
-from fetchez.core import FetchCancelled, FetchError
+from fetchez.core import FetchCancelled, FetchError, DEFAULT_TRIES
+from fetchez.utils import atomic_output
 from fetchez.modules import FetchModule
 
 logger = logging.getLogger(__name__)
@@ -79,10 +79,20 @@ def _polygon(value):
 
 def _bbox_polygon(region):
     """Convert Fetchez's WGS84 bounds into SlideRule's poly format."""
-    west, east, south, north = map(float, region)
-    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
-        raise ValueError("invalid WGS84 bounds (dateline-crossing bbox unsupported)")
-    return _polygon([(west, south), (east, south), (east, north), (west, north)])
+
+    if not region.is_geographic_envelope():
+        raise ValueError("Invalid WGS84 envelope (dateline-crossing bbox unsupported)")
+
+    west, east, south, north = region
+
+    return _polygon(
+        [
+            (west, south),
+            (east, south),
+            (east, north),
+            (west, north),
+        ]
+    )
 
 
 @cli.cli_opts(
@@ -255,50 +265,69 @@ class SlideRule(FetchModule):
             raise FetchError(f"SlideRule {endpoint} did not return a DataFrame")
         return result
 
-    def fetch_entry(self, entry, check_size=True, retries=5, verbose=True):
+    def fetch_entry(
+        self,
+        entry,
+        check_size=True,
+        retries=DEFAULT_TRIES,
+        verbose=True,
+    ):
+        """Materialize a SlideRule processing request as GeoParquet."""
+
         self._check_cancelled()
+
         spec = entry["acquisition"]
+
         if spec.get("method") != "sliderule":
             raise ValueError("Entry is not a SlideRule acquisition")
+
         output = Path(entry["dst_fn"])
         output.parent.mkdir(parents=True, exist_ok=True)
+
         with filelock.FileLock(f"{output}.lock", timeout=3600):
             self._check_cancelled()
-            if output.is_file() and (not check_size or output.stat().st_size > 0):
+
+            if (
+                not self.overwrite
+                and output.is_file()
+                and (not check_size or output.stat().st_size > 0)
+            ):
                 entry["status"] = 0
                 return 0
-            tmp_path = None
+
             try:
-                with _CLIENT_LOCK:
+                with atomic_output(output) as temporary:
+                    with _CLIENT_LOCK:
+                        self._check_cancelled()
+
+                        result = self._execute(spec)
+
+                        self._check_cancelled()
+
+                        if len(result) == 0:
+                            raise FetchError(
+                                f"SlideRule {spec['endpoint']} "
+                                "returned no records for request"
+                            )
+
+                    result.to_parquet(temporary, index=True)
+
                     self._check_cancelled()
-                    result = self._execute(spec)
-                    self._check_cancelled()
-                    if len(result) == 0:
-                        raise FetchError(
-                            f"SlideRule {spec['endpoint']} returned no records for request"
-                        )
-                    with tempfile.NamedTemporaryFile(
-                        dir=output.parent,
-                        prefix=f".{output.name}.",
-                        suffix=".parquet",
-                        delete=False,
-                    ) as tmp:
-                        tmp_path = Path(tmp.name)
-                    result.to_parquet(tmp_path, index=True)
-                self._check_cancelled()
-                if not tmp_path.is_file() or (
-                    check_size and tmp_path.stat().st_size == 0
-                ):
-                    raise FetchError("SlideRule produced no valid output")
-                tmp_path.replace(output)
-                tmp_path = None
+
+                    if not temporary.is_file() or (
+                        check_size and temporary.stat().st_size == 0
+                    ):
+                        raise FetchError("SlideRule produced no valid output")
+
             except FetchCancelled:
                 raise
+
             except Exception:
-                logger.exception("SlideRule acquisition failed: %s", spec["endpoint"])
+                logger.exception(
+                    "SlideRule acquisition failed: %s",
+                    spec["endpoint"],
+                )
                 raise
-            finally:
-                if tmp_path is not None:
-                    tmp_path.unlink(missing_ok=True)
+
         entry["status"] = 0
         return 0

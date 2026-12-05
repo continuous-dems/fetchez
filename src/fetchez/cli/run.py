@@ -56,7 +56,10 @@ Bounding box (W/E/S/N)
     "--schema", multiple=True, help="Apply validation schemas (e.g., 'cudem')."
 )
 @click.option(
-    "--refresh", is_flag=True, help="Force fresh API fetch, bypassing local cache."
+    "--refresh",
+    is_flag=True,
+    help="Bypass cached discovery results without "
+    "overwriting previously downloaded data.",
 )
 @click.option(
     "--ignore-failures",
@@ -69,6 +72,16 @@ Bounding box (W/E/S/N)
     "--discover-only/--no-discover-only",
     default=None,
     help="Override the recipe's discovery-only execution setting.",
+)
+@click.option(
+    "--overwrite/--no-overwrite",
+    default=None,
+    help="Override reuse of previously acquired source files.",
+)
+@click.option(
+    "--resume/--no-resume",
+    default=None,
+    help="Skip previously completed recipe batches.",
 )
 @click.option(
     "--fail-fast",
@@ -87,6 +100,8 @@ def run_recipe(
     modifier,
     schema,
     refresh,
+    overwrite,
+    resume,
     ignore_failures,
     fail_fast,
     discover_only,
@@ -201,6 +216,8 @@ def run_recipe(
                 refresh=refresh,
                 ignore_failures=ignore_failures,
                 discover_only=discover_only,
+                resume=resume,
+                overwrite=overwrite,
             )
         ]
 

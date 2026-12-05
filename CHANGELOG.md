@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added the `FetchModule.cache_discovery` class attribute, allowing modules to opt out of persistent discovery caching when discovery is deterministic or caching is unnecessary.
+- Added module-level `refresh` support for regenerating persistent discovery snapshots independently of acquired data.
+- Expanded `fetchez cache info` with per-module statistics, module and age filtering, and verbose inspection of individual discovery snapshots.
+- Added selective discovery cache clearing through `--module` and `--older-than`, with `--dry-run` support for previewing changes.
+- Added `fetchez cache verify` for validating serialized discovery entries and checking the local availability of referenced source artifacts without accessing remote repositories.
+- Added regression coverage for discovery refresh, failed refresh preservation, cache opt-outs, cache management, and relocated project caches.
+- Independent acquisition overwrite policy, exposed through `FetchModule`, the CLI (`--overwrite/--no-overwrite`), Python API, and recipe execution configuration.
+- Independent batch resumption policy (`resume`, `--resume/--no-resume`), allowing completed batches to be reprocessed without reacquiring source data.
+- `Region.is_geographic_envelope()` for validating conventional, nonwrapping longitude/latitude bounding boxes.
+- Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
+
+### Changed
+
+- `--refresh` now regenerates and atomically replaces persistent discovery snapshots rather than bypassing caching entirely. `use_cache=False` continues to disable both cache reads and writes.
+- Discovery snapshots are retained independently of their age, supporting reproducible, project-scoped workflows and long-term project archival.
+- Updated `copernicus_marine`, `earthaccess`, and `sliderule` to respect the acquisition overwrite policy and safely publish acquired artifacts using shared atomic output utilities.
+- Standardized the custom acquisition contract through documentation of `FetchModule.fetch_entry()`, including overwrite behavior, cancellation, concurrency, output validation, and failure handling.
+- Simplified custom acquisition implementations by reusing shared temporary output and spatial validation utilities.
+- Expanded the Data Availability & Persistence documentation to cover discovery snapshots, acquired data, execution policies, cache management, and reproducible project archival.
+- Clarified the separation between discovery caching (`use_cache`/`--refresh`), acquisition overwriting, and batch resumption.
+- `FetchModule.wgs_region` now consistently uses EPSG:4326, preserving the original source region and CRS.
+- Improved region validation and CRS transformation error handling, including rejection of nonfinite coordinates and preservation of region state when transformations fail.
+- Explicitly invalid source regions now raise an error rather than defaulting to global coverage.
+- Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
+
+### Fixed
+
+- Prevented failed or cancelled FTP downloads from removing or corrupting existing acquired files through destination locking, temporary output, and atomic replacement.
+- Prevented unsuccessful discovery refreshes from replacing previously valid discovery snapshots.
+- Excluded discovery refresh settings from deterministic module identity and discovery cache keys.
+- Preserved original acquisition exceptions in `FetchModule.fetch_entry()` rather than converting failures into nonzero return codes.
+- Improved acquisition session cleanup and avoided unnecessary authentication when reusing existing acquired artifacts.
+- Corrected misleading completion messages in `fetchez cache clear`.
+- `Fetch.fetch_ftp_file` now uses `atomic_output` for outputs.
+- Acquisition overwrite settings are excluded from module identity and discovery cache keys.
+- Distinct ArcGIS feature queries against the same layer no longer share the same logical dataset identity.
+
+### Breaking Changes
+
+- Direct calls to `FetchModule.fetch_entry()` now propagate acquisition exceptions instead of returning `-1` on failure, aligning the base implementation with the established pipeline acquisition contract.
+- `--refresh` now persists successful discovery results. Use `use_cache=False` for discovery operations that should neither read nor write persistent snapshots.
+- `Recipe.run(overwrite=True)` no longer controls batch resumption. Use `Recipe.run(resume=False)` to rerun completed batches. The `overwrite` argument now controls replacement of acquired source data.
+
 ## [0.13.5 - 12-03-26]
 ### Added
 - Added `ibcao` and `ibcso` modules for polar bathymetry grids.

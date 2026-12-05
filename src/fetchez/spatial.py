@@ -15,7 +15,6 @@ standard bounding boxes. Adaptded from CUDEM.
 import json
 import math
 import logging
-import warnings
 from pathlib import Path
 from typing import Union, List, Tuple, Optional
 from fractions import Fraction
@@ -424,27 +423,48 @@ class Region:
 
     # --- Validation ---
     def valid_p(self, check_xy: bool = True) -> bool:
-        """Check if region is valid."""
+        """Check whether the region has finite, ordered bounds.
 
-        if None in [self.xmin, self.xmax, self.ymin, self.ymax]:
+        By default, both dimensions must have positive extent.
+        With check_xy=False, zero-width or zero-height regions
+        are permitted.
+        """
+        bounds = self.to_list()
+
+        if any(value is None for value in bounds):
             return False
 
         try:
+            if not all(math.isfinite(value) for value in bounds):
+                return False
+
             if check_xy:
-                if self.xmin >= self.xmax:
-                    return False
-                if self.ymin >= self.ymax:
-                    return False
-            else:
-                if self.xmin > self.xmax:
-                    return False
-                if self.ymin > self.ymax:
-                    return False
+                return self.xmin < self.xmax and self.ymin < self.ymax
+
+            return self.xmin <= self.xmax and self.ymin <= self.ymax
+
         except (ValueError, TypeError):
             return False
-        return True
 
     is_valid = valid_p
+
+    def is_geographic_envelope(self) -> bool:
+        """Check for a valid, nonwrapping geographic envelope.
+
+        Coordinates must be longitude and latitude in degrees,
+        within [-180, 180] and [-90, 90], respectively.
+
+        Both dimensions must have positive extent.
+
+        This method checks coordinate bounds; it does not
+        perform a CRS transformation.
+        """
+        if not self.valid_p():
+            return False
+
+        return (
+            -180 <= self.xmin < self.xmax <= 180 and -90 <= self.ymin < self.ymax <= 90
+        )
 
     # --- Manipulation ---
     def copy(self):
@@ -890,31 +910,62 @@ class Region:
 
         return self
 
-    def warp(self, dst_srs="epsg:4326"):
-        """Transform region horizontally to a new CRS."""
+    def warp(self, dst_srs="EPSG:4326"):
+        """Transform region horizontally to a new CRS in place."""
 
         if str_or(self.srs) is None:
-            logger.warning(f"Region has no valid associated srs: {self.srs}")
+            logger.warning(
+                "Region has no valid associated srs: %s",
+                self.srs,
+            )
             return self
 
-        if isinstance(self.srs, str) and isinstance(dst_srs, str):
-            if self.srs.upper() == dst_srs.upper():
-                return self
+        if not self.valid_p():
+            raise ValueError(f"Cannot warp invalid region: {self}")
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            # always_xy=True ensures we don't get tripped up by strict EPSG axis orders
-            transformer = Transformer.from_crs(self.srs, dst_srs, always_xy=True)
+        src_crs = CRS.from_user_input(self.srs)
+        dst_crs = CRS.from_user_input(dst_srs)
 
-            # Densify the edges before transforming to account for CRS curvature!
-            points_x, points_y = self.densify_edges(20)
-            trans_x, trans_y = transformer.transform(points_x, points_y)
-
-            self.xmin, self.xmax = min(trans_x), max(trans_x)
-            self.ymin, self.ymax = min(trans_y), max(trans_y)
+        if src_crs.equals(dst_crs, ignore_axis_order=True):
             self.srs = dst_srs
+            return self
 
-            # return self.transform_densify(transformer)
+        transformer = Transformer.from_crs(
+            src_crs,
+            dst_crs,
+            always_xy=True,
+        )
+
+        points_x, points_y = self.densify_edges(20)
+
+        trans_x, trans_y = transformer.transform(
+            points_x,
+            points_y,
+            errcheck=True,
+        )
+
+        if not all(math.isfinite(x) for x in trans_x):
+            raise ValueError("Region transformation produced invalid x coordinates")
+
+        if not all(math.isfinite(y) for y in trans_y):
+            raise ValueError("Region transformation produced invalid y coordinates")
+
+        warped = Region(
+            min(trans_x),
+            max(trans_x),
+            min(trans_y),
+            max(trans_y),
+            srs=dst_srs,
+        )
+
+        if not warped.valid_p():
+            raise ValueError(f"Transformation produced invalid region: {warped}")
+
+        self.xmin = warped.xmin
+        self.xmax = warped.xmax
+        self.ymin = warped.ymin
+        self.ymax = warped.ymax
+        self.srs = dst_srs
 
         return self
 

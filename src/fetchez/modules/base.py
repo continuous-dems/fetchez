@@ -23,8 +23,6 @@ from pathlib import Path
 from math import floor
 from typing import List, Dict, Any, Mapping
 
-import pyproj
-
 from fetchez import spatial
 from fetchez.entry import serialize_entry, deserialize_entry
 from fetchez import utils
@@ -48,6 +46,8 @@ class FetchModule:
     # The kinds of data entries this module can provide.
     meta_provides: List[Any] = []
 
+    cache_discovery = True
+
     def __init__(
         self,
         src_region=None,
@@ -59,51 +59,49 @@ class FetchModule:
         uncertainty=0.0,
         params=None,
         use_cache=True,
+        overwrite=False,
+        refresh=False,
         **kwargs,
     ):
-        self.region = src_region.copy() if src_region else None
         self.wgs_region = None
         self.context = None
         self.instance_id = None
 
-        if self.region is not None and self.region.valid_p():
-            # Generate the WGS region for fetching
-            self.wgs_region = self.region.copy()
+        self.region = src_region.copy() if src_region is not None else None
 
-            if self.region.srs:
-                is_geographic = False
-                srs_str = str(self.region.srs).strip()
+        if self.region is None:
+            self.region = spatial.Region(
+                -180,
+                180,
+                -90,
+                90,
+                srs="EPSG:4326",
+            )
+        elif not self.region.valid_p():
+            raise ValueError(f"Invalid source region: {self.region}")
 
-                try:
-                    crs = pyproj.CRS.from_user_input(srs_str)
-                    is_geographic = crs.is_geographic
-                except Exception as e:
-                    logger.debug(f"PyProj failed to parse CRS '{srs_str}': {e}")
+        self.wgs_region = self.region.copy()
+        self.wgs_region.srs = self.wgs_region.srs or "EPSG:4326"
 
-                if not is_geographic:
-                    srs_upper = srs_str.upper()
-                    if any(
-                        x in srs_upper
-                        for x in ["4326", "4269", "+PROJ=LONGLAT", "GEOGCS"]
-                    ):
-                        is_geographic = True
-
-                if not is_geographic:
-                    logger.info(
-                        f"Warping projected fetch region ({self.region.srs}) to EPSG:4326 for API queries..."
-                    )
-                    try:
-                        self.wgs_region.warp(dst_srs="EPSG:4326")
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to warp region to WGS84: {e}. APIs may fail."
-                        )
+        try:
+            self.wgs_region.warp(dst_srs="EPSG:4326")
+        except Exception as exc:
+            raise ValueError(
+                f"Unable to normalize fetch region to WGS84: {self.region}"
+            ) from exc
 
         self.outdir = outdir
         self.params = params or {}
         self.status = 0
         self.results = []
+        # use_cache controls reuse of discovered entries.
+        # overwrite controls replacement of acquired data.
+        # Custom acquisition implementations should respect the
+        # latter independently of the former.
+        # refresh updates the cache from the modules run()
         self.use_cache = use_cache
+        self.overwrite = overwrite
+        self.refresh = refresh
         # A module sets this when discovery failed without raising (for
         # example an API outage). The results are then not an answer and
         # `_cached_run` will not cache them.
@@ -156,13 +154,6 @@ class FetchModule:
 
         self.internal_hooks = []
         self.external_hooks = hook if hook else []
-
-        # Default to the whole world if the region is invalid or missing.
-        # Note: This will result in massive downloads for global datasets!
-        if self.region is None or not spatial.region_valid_p(self.region):
-            self.region = spatial.Region(-180, 180, -90, 90)
-            self.region.srs = "EPSG:4326"
-            self.wgs_region = self.region.copy()
 
         self.silent = logger.getEffectiveLevel() > logging.INFO
 
@@ -255,6 +246,8 @@ class FetchModule:
             "results",
             "status",
             "use_cache",
+            "overwrite",
+            "refresh",
         }
     )
 
@@ -422,7 +415,7 @@ class FetchModule:
         """Intercepts run() to check the cache before querying remote APIs."""
 
         self._discovery_failed = False
-        if not self.use_cache:
+        if not self.use_cache or not self.cache_discovery:
             return self._original_run()
 
         cache_dir = Path(self._outdir) / ".fetchez_cache"
@@ -432,14 +425,14 @@ class FetchModule:
         cache_key = self._generate_cache_key()
         cache_file = Path(cache_dir) / f"{self.name}_{cache_key}.json"
 
-        if cache_file.exists():
+        if cache_file.exists() and not self.refresh:
             try:
                 file_age_days = floor(
                     (time.time() - cache_file.stat().st_mtime) / 86400
                 )
                 if file_age_days > 14:
                     logger.info(
-                        f"[{self.name}] Using cached API response from {file_age_days} days ago."
+                        f"[{self.name}] Reusing cached API response from {file_age_days} days ago."
                     )
 
                 with open(cache_file, "r", encoding="utf-8") as f:
@@ -468,7 +461,16 @@ class FetchModule:
                 logger.warning(f"[{self.name}] Cache corrupted, ignoring: {e}")
 
         # Cache file didn't exist, so we create a new one here.
-        logger.debug(f"[{self.name}] Querying remote API...")
+        if self.refresh:
+            logger.debug(
+                "[%s] Refreshing discovery snapshot.",
+                self.name,
+            )
+        else:
+            logger.debug(
+                "[%s] Querying remote API.",
+                self.name,
+            )
         self._original_run()
 
         if getattr(self, "_discovery_failed", False):
@@ -542,35 +544,101 @@ class FetchModule:
             **kwargs,
         )
 
-    def fetch_entry(self, entry, check_size=True, retries=DEFAULT_TRIES, verbose=True):
+    def fetch_entry(
+        self,
+        entry,
+        check_size=True,
+        retries=DEFAULT_TRIES,
+        verbose=True,
+    ):
+        """Download or generate a single discovered data entry.
+
+        By default, this handles standard HTTP(S), FTP, and local files using
+        :class:`fetchez.core.Fetch`. Subclasses can override it for custom
+        workflows like authenticated downloads, remote subsetting, server-side
+        processing, or dynamically generated datasets.
+
+        This method runs after discovery and manifest hooks, and before
+        file/stream processing hooks. Because entries may be loaded from a
+        saved discovery cache, do not rely on temporary state created in
+        ``run()``.
+
+        Args:
+            entry (dict): The entry to fetch. Typically includes ``url``,
+                ``dst_fn``, ``data_type``, and metadata, plus any custom
+                serializable fields your subclass needs.
+            check_size (bool): Whether to run basic size and integrity checks.
+                Subclasses may still run extra format-specific checks.
+            retries (int): Maximum number of attempts, if retrying is supported.
+            verbose (bool): Whether to display download progress.
+
+        Returns:
+            int: ``0`` if the file was successfully fetched or an existing
+            valid file was reused.
+
+        Raises:
+            FetchError: If fetching or validation fails.
+            FetchCancelled: If the operation is cancelled.
+
+        Notes:
+            When overriding this method, follow these guidelines:
+
+            - **Output location:** Save the result to ``entry["dst_fn"]``
+              (unless using an explicitly supported non-local mechanism).
+            - **Overwriting & reuse:** Respect ``self.overwrite``. When it is
+              ``False``, reuse valid existing files without making network
+              requests. (``self.use_cache`` applies to discovery caching only.)
+            - **Safe writes:** Write to a temporary file first and move it into
+              place atomically so failed or cancelled runs never corrupt
+              existing files. Use ``fetchez.utils.atomic_output`` for this.
+            - **Concurrency:** This method may run concurrently for different
+              entries. Synchronize any shared client state, and lock by
+              destination path if multiple workers could target the same file.
+            - **Cancellation:** Check ``self.context.cancelled`` (when
+              available) during long operations and before saving output. Let
+              ``FetchCancelled`` propagate rather than wrapping it as a regular
+              error. Use ``self.make_fetch()`` to create a ``Fetch`` instance
+              already wired to the current cancellation event.
+            - **Status & errors:** Only return ``0`` and set
+              ``entry["status"] = 0`` after a verified success or reuse. Raise
+              an exception on failure instead of returning success for partial
+              or invalid output.
+            - **Metadata:** Keep the entry's original identity and discovery
+              metadata intact; add new fields rather than replacing them.
+        """
+        parsed_url = urllib.parse.urlparse(entry["url"])
+
+        fetch = self.make_fetch(
+            entry["url"],
+            headers=self.headers,
+            auth=getattr(self, "auth", None),
+        )
+
         try:
-            parsed_url = urllib.parse.urlparse(entry["url"])
-
-            fetch = self.make_fetch(
-                entry["url"],
-                headers=self.headers,
-                auth=getattr(self, "auth", None),
-            )
-
-            if parsed_url.scheme == "ftp":
-                status = fetch.fetch_ftp_file(entry["dst_fn"])
-            else:
-                status = fetch.fetch_file(
-                    entry["dst_fn"],
-                    check_size=check_size,
-                    tries=retries,
-                    verbose=verbose,
-                )
+            with fetch.session:
+                if parsed_url.scheme == "ftp":
+                    status = fetch.fetch_ftp_file(
+                        entry["dst_fn"],
+                        overwrite=self.overwrite,
+                    )
+                else:
+                    status = fetch.fetch_file(
+                        entry["dst_fn"],
+                        overwrite=self.overwrite,
+                        check_size=check_size,
+                        tries=retries,
+                        verbose=verbose,
+                    )
 
             entry["status"] = status
+            return status
 
         except FetchCancelled:
             raise
-        except Exception as exc:
-            logger.error("Fetch failed for %s: %s", entry["url"], exc)
-            entry["status"] = -1
 
-        return entry["status"]
+        except Exception:
+            entry["status"] = -1
+            raise
 
     def add_entry_to_results(self, url: str, dst_fn: str, data_type: Any, **kwargs):
         """Add fetch entries to `results`.

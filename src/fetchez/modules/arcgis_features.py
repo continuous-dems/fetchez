@@ -1,4 +1,9 @@
-"""Fetch complete feature collections from ArcGIS layers with integer object IDs."""
+"""
+fetchez.modules.arcgis_features
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Fetch complete feature collections from ArcGIS layers with integer object IDs.
+"""
 
 from hashlib import sha256
 import json
@@ -6,13 +11,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from filelock import FileLock
-from pyproj import CRS
 
 from fetchez import cli
 from fetchez.core import DEFAULT_TRIES, FetchError
 from fetchez.modules import FetchModule
 from fetchez.utils import atomic_output
 from fetchez.utils.identity import canonical_json
+from fetchez.entry import set_contribution_id
 
 
 def _digest(value):
@@ -85,19 +90,41 @@ class ArcGISFeatures(FetchModule):
             raise ValueError("ArcGIS batch_size must be between 1 and 200")
 
         super().__init__(**kwargs)
-        if CRS.from_user_input(self.wgs_region.srs or 4326) != CRS.from_epsg(4326):
-            self.wgs_region.warp(dst_srs="EPSG:4326")
-        w, s, e, n = map(float, self.wgs_region.to_bbox())
-        if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
-            raise ValueError("ArcGIS requires nonwrapping longitude/latitude bounds")
-        self.request = {"url": self.url, "where": self.where, "bbox": [w, s, e, n]}
+
+        if not self.wgs_region.is_geographic_envelope():
+            raise ValueError(
+                "ArcGIS requires a valid, nonwrapping longitude/latitude envelope"
+            )
+
+        self.request = {
+            "url": self.url,
+            "where": self.where,
+            "bbox": list(self.wgs_region.to_bbox()),
+        }
 
     def run(self):
         self.results = []
-        name = f"features_{_digest(self.request)[:24]}.geojson"
+
+        request_id = _digest(self.request)
+        name = f"features_{request_id[:24]}.geojson"
+
         self.add_entry_to_results(
-            self.url, name, "vector", hdatum="EPSG:4326", format="GeoJSON"
+            self.url,
+            name,
+            "vector",
+            hdatum="EPSG:4326",
+            format="GeoJSON",
+            metadata={
+                "arcgis_request": self.request.copy(),
+            },
         )
+
+        set_contribution_id(
+            self.results[-1],
+            "arcgis_request",
+            request_id,
+        )
+
         return self
 
     def _collect(self, client, retries):
@@ -170,7 +197,7 @@ class ArcGISFeatures(FetchModule):
         path = Path(entry["dst_fn"])
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(f"{path}.lock", timeout=300):
-            if path.exists() and self.use_cache:
+            if path.exists() and not self.overwrite:
                 with path.open(encoding="utf-8") as stream:
                     data = json.load(stream)
                 meta = data.get("fetchez") if isinstance(data, dict) else None
@@ -183,7 +210,7 @@ class ArcGISFeatures(FetchModule):
                     != _receipt(data["features"], meta["object_id_field"], self.request)
                 ):
                     raise FetchError(
-                        f"Invalid ArcGIS cache entry: {path}. Rerun with --refresh."
+                        f"Invalid ArcGIS cache entry: {path}. Rerun with --overwrite."
                     )
             else:
                 client = self.make_fetch(self.url)

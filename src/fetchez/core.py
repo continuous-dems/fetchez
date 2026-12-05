@@ -1152,82 +1152,106 @@ class Fetch:
         raise FetchError("Fetch failed for unknown reason.")
 
     def fetch_ftp_file(
-        self, dst_fn: str | Path, params: Optional[Dict] = None, overwrite: bool = False
+        self,
+        dst_fn: str | Path,
+        params: Optional[Dict] = None,
+        overwrite: bool = False,
     ):
-        """Fetch an ftp file via ftplib with a progress bar."""
+        """Fetch an FTP file with atomic replacement and cancellation support."""
 
         import ftplib
 
         dst_fn = Path(dst_fn)
-        status = 0
+        dst_fn.parent.mkdir(parents=True, exist_ok=True)
 
-        if dst_fn.exists() and not overwrite:
-            return status
+        self._check_cancelled()
 
-        logger.info(f"Fetching remote ftp file: {self.url}...")
-
-        dest_dir = dst_fn.parent
-        dest_dir.mkdir(parents=True, exist_ok=True)
-
-        if self.cancel_event is not None and self.cancel_event.is_set():
-            raise FetchCancelled("Fetch Cancelled.")
-
-        ftp = None
+        lock = filelock.FileLock(f"{dst_fn}.lock", timeout=3600)
 
         try:
-            parsed = urllib.parse.urlparse(self.url)
-            host = parsed.hostname
-            path = parsed.path
-            username = parsed.username or "anonymous"
-            password = parsed.password or "anonymous@"
+            with lock:
+                self._check_cancelled()
 
-            ftp = ftplib.FTP(str(host))
-            ftp.login(user=username, passwd=password)
+                if not overwrite and dst_fn.is_file() and dst_fn.stat().st_size > 0:
+                    return 0
 
-            ftp.voidcmd("TYPE I")
+                logger.info("Fetching remote FTP file: %s...", self.url)
 
-            try:
-                total_size = ftp.size(path)
-            except ftplib.error_perm:
-                total_size = None
+                ftp = None
 
-            with open(dst_fn, "wb") as local_file:
-                with tqdm(
-                    total=total_size,
-                    unit="B",
-                    unit_scale=True,
-                    desc=Path(dst_fn).name,
-                    leave=True,
-                ) as pbar:
+                try:
+                    parsed = urllib.parse.urlparse(self.url)
+                    host = parsed.hostname
+                    path = parsed.path
+                    username = parsed.username or "anonymous"
+                    password = parsed.password or "anonymous@"
 
-                    def callback(data):
-                        if self.cancel_event is not None and self.cancel_event.is_set():
-                            logger.warning("Download cancelled.")
-                            raise FetchCancelled("FTP download cancelled")
+                    ftp = ftplib.FTP(str(host))
+                    # ftp.connect(str(host), port=parsed.port or 21, timeout=120)
+                    ftp.login(user=username, passwd=password)
+                    ftp.voidcmd("TYPE I")
 
-                        local_file.write(data)
-                        pbar.update(len(data))
+                    try:
+                        total_size = ftp.size(path)
+                    except ftplib.error_perm:
+                        total_size = None
 
-                    ftp.retrbinary(f"RETR {path}", callback)
+                    self._check_cancelled()
 
-            logger.info(f"Fetched remote ftp file: {Path(self.url).name}.")
+                    with utils.atomic_output(dst_fn) as temporary:
+                        with temporary.open("wb") as stream:
+                            with tqdm(
+                                total=total_size,
+                                unit="B",
+                                unit_scale=True,
+                                desc=dst_fn.name,
+                                disable=self.silent,
+                                leave=False,
+                            ) as pbar:
+
+                                def callback(data):
+                                    self._check_cancelled()
+                                    stream.write(data)
+                                    pbar.update(len(data))
+
+                                ftp.retrbinary(f"RETR {path}", callback)
+
+                        self._check_cancelled()
+
+                        if total_size is not None:
+                            actual_size = temporary.stat().st_size
+
+                            if actual_size != total_size:
+                                raise FetchError(
+                                    f"Incomplete FTP download: "
+                                    f"{actual_size}/{total_size}"
+                                )
+
+                    logger.info(
+                        "Fetched remote FTP file: %s.",
+                        dst_fn.name,
+                    )
+
+                finally:
+                    if ftp is not None:
+                        try:
+                            ftp.quit()
+                        except Exception:
+                            ftp.close()
+
+                return 0
 
         except FetchCancelled:
-            dst_fn.unlink(missing_ok=True)
+            raise
+
+        except filelock.Timeout as exc:
+            raise FetchLockTimeout(f"Timeout waiting for lock on {dst_fn}") from exc
+
+        except FetchError:
             raise
 
         except Exception as exc:
-            dst_fn.unlink(missing_ok=True)
             raise FetchError(f"FTP Error: {exc}") from exc
-
-        finally:
-            if ftp is not None:
-                try:
-                    ftp.quit()
-                except Exception:
-                    ftp.close()
-
-        return status
 
 
 @dataclass

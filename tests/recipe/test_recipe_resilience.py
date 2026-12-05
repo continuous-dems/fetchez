@@ -48,6 +48,7 @@ class SampleModule(FetchModule):
         outdir=None,
         use_cache=True,
         dataset=None,
+        refresh=False,
     ):
         self.src_region = src_region
         self.hook = [] if hook is None else hook
@@ -56,6 +57,7 @@ class SampleModule(FetchModule):
         self.use_cache = use_cache
         self.dataset = dataset
         self.calls = 0
+        self.refresh = refresh
 
     def run(self):
         self.calls += 1
@@ -192,7 +194,8 @@ def test_refresh_and_cache_are_per_compile_not_caller_mutations(
         RecipeContext(shared_cache=tmp_path / "cache", refresh=True)
     )
     normal = recipe.compile(RecipeContext())
-    assert cached.modules[0].use_cache is False
+    assert cached.modules[0].use_cache is True
+    assert cached.modules[0].refresh is True
     assert Path(cached.modules[0].outdir) == tmp_path / "cache"
     assert normal.modules[0].use_cache is True
     assert normal.modules[0].outdir is None

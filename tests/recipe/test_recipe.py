@@ -684,9 +684,12 @@ def test_compile_applies_refresh_and_cache_only_to_declarative_classes(
     original = RuntimeModule(dataset="already-configured", outdir="as-provided")
 
     class CacheAwareModule(RuntimeModule):
-        def __init__(self, src_region=None, hook=None, outdir=None, use_cache=True):
+        def __init__(
+            self, src_region=None, hook=None, outdir=None, use_cache=True, refresh=False
+        ):
             super().__init__(src_region=src_region, hook=hook, outdir=outdir)
             self.use_cache = use_cache
+            self.refresh = refresh
 
     recipe = Recipe(
         {
@@ -701,7 +704,8 @@ def test_compile_applies_refresh_and_cache_only_to_declarative_classes(
             refresh=True,
         )
     )
-    assert plan.modules[0].use_cache is False
+    assert plan.modules[0].use_cache is True
+    assert plan.modules[0].refresh is True
     assert Path(plan.modules[0].outdir) == cache
     assert plan.modules[1] is original
     assert original.outdir == "as-provided"
