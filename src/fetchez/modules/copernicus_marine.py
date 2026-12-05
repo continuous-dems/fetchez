@@ -15,8 +15,11 @@ the copernincusmarine api.
 import logging
 import filelock
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from fetchez.modules import FetchModule
-from fetchez.core import get_raw_credentials, FetchCancelled
+from fetchez.core import get_raw_credentials, FetchCancelled, FetchError, DEFAULT_TRIES
+from fetchez.utils import atomic_output
 from fetchez import cli
 
 try:
@@ -89,14 +92,14 @@ class CopernicusMarineSDB(FetchModule):
         )
         return self
 
-    def fetch_entry(self, entry, check_size=True, retries=5, verbose=True):
-        if not HAS_COPMARINE:
-            raise ImportError(
-                "Copernicus Marine requires: pip install copernicusmarine"
-            )
-
-        if self.context is not None and self.context.cancelled:
-            raise FetchCancelled("Copernicus Marine acquisition cancelled")
+    def fetch_entry(
+        self,
+        entry,
+        check_size=True,
+        retries=DEFAULT_TRIES,
+        verbose=True,
+    ):
+        """Materialize a Copernicus Marine subset."""
 
         spec = entry["acquisition"]
         bbox = spec["bbox"]
@@ -104,53 +107,81 @@ class CopernicusMarineSDB(FetchModule):
         output = Path(entry["dst_fn"])
         output.parent.mkdir(parents=True, exist_ok=True)
 
-        username = self.username
-        password = self.password
-
-        if not username or not password:
-            netrc_user, netrc_password = get_raw_credentials(
-                "https://data.marine.copernicus.eu", "https://data.marine.copernicus.eu"
-            )
-            username = username or netrc_user
-            password = password or netrc_password
-
-        # Let the Copernicus client use its own supported auth
-        # configuration if credentials weren't explicitly provided.
-        auth_kwargs = {}
-        if username and password:
-            auth_kwargs = {
-                "username": username,
-                "password": password,
-            }
-
-        with filelock.FileLock(f"{output}.lock", timeout=3600):
-            if output.is_file() and output.stat().st_size > 0:
-                entry["status"] = 0
-                return 0
-
+        def check_cancelled():
             if self.context is not None and self.context.cancelled:
                 raise FetchCancelled("Copernicus Marine acquisition cancelled")
 
-            try:
-                copernicusmarine.subset(
-                    dataset_id=spec["dataset_id"],
-                    minimum_longitude=bbox[0],
-                    minimum_latitude=bbox[1],
-                    maximum_longitude=bbox[2],
-                    maximum_latitude=bbox[3],
-                    output_directory=str(output.parent),
-                    output_filename=output.name,
-                    skip_existing=True,
-                    **auth_kwargs,
+        check_cancelled()
+
+        with filelock.FileLock(f"{output}.lock", timeout=3600):
+            check_cancelled()
+
+            if (
+                not self.overwrite
+                and output.is_file()
+                and (not check_size or output.stat().st_size > 0)
+            ):
+                entry["status"] = 0
+                return 0
+
+            if not HAS_COPMARINE:
+                raise ImportError(
+                    "Copernicus Marine requires: pip install copernicusmarine"
                 )
 
-                if not output.is_file() or (check_size and output.stat().st_size == 0):
-                    raise RuntimeError(
-                        f"Copernicus Marine produced no valid output: {output}"
-                    )
+            username = self.username
+            password = self.password
+
+            if not username or not password:
+                netrc_user, netrc_password = get_raw_credentials(
+                    "https://data.marine.copernicus.eu",
+                    "https://data.marine.copernicus.eu",
+                )
+                username = username or netrc_user
+                password = password or netrc_password
+
+            auth_kwargs = {}
+            if username and password:
+                auth_kwargs = {
+                    "username": username,
+                    "password": password,
+                }
+
+            try:
+                with atomic_output(output) as temporary:
+                    with TemporaryDirectory(dir=output.parent) as workdir:
+                        staged = Path(workdir) / output.name
+
+                        check_cancelled()
+
+                        copernicusmarine.subset(
+                            dataset_id=spec["dataset_id"],
+                            minimum_longitude=bbox[0],
+                            minimum_latitude=bbox[1],
+                            maximum_longitude=bbox[2],
+                            maximum_latitude=bbox[3],
+                            output_directory=str(staged.parent),
+                            output_filename=staged.name,
+                            skip_existing=False,
+                            **auth_kwargs,
+                        )
+
+                        check_cancelled()
+
+                        if not staged.is_file() or (
+                            check_size and staged.stat().st_size == 0
+                        ):
+                            raise FetchError(
+                                f"Copernicus Marine produced no valid output: {staged}"
+                            )
+
+                        staged.replace(temporary)
+
+                    check_cancelled()
 
             except FetchCancelled:
                 raise
+
             except Exception:
                 logger.exception(
                     "Copernicus Marine acquisition failed for %s",
