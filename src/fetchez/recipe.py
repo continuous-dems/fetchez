@@ -165,6 +165,7 @@ class RecipeContext:
     shared_cache: Path | None = None
 
     refresh: bool = False
+    overwrite: bool | None = None
 
     def placeholders(self):
         working_dir = self.tile_dir or Path.cwd()
@@ -561,15 +562,22 @@ class Recipe:
             )
         cmd_parts = [executable]
 
+        execution = self.config.get("execution", {})
+
         # Base Pipeline Arguments
         if "region" in self.config:
             cmd_parts.append(f"-R {self.config['region']}")
         if "region_srs" in self.config:
             cmd_parts.append(f"--region-srs {self.config['region_srs']}")
-        if "execution" in self.config and "threads" in self.config["execution"]:
-            cmd_parts.append(f"--threads {self.config['execution']['threads']}")
-        if self.config.get("execution", {}).get("discover_only", False):
+        if execution.get("threads"):
+            cmd_parts.append(f"--threads {execution.get('threads')}")
+        if execution.get("discover_only", False):
             cmd_parts.append("--discover-only")
+
+        if execution.get("overwrite") is True:
+            cmd_parts.append("--overwrite")
+        elif execution.get("overwrite") is False:
+            cmd_parts.append("--no-overwrite")
 
         # Global Hooks
         for hook in self.config.get("global_hooks", []):
@@ -1159,6 +1167,11 @@ class Recipe:
         return fatal_errors
 
     def _apply_execution_options(self, config, context):
+        overwrite = context.overwrite
+
+        if overwrite is None:
+            overwrite = config.get("execution", {}).get("overwrite")
+
         for mod in config.get("modules", []):
             if not isinstance(mod, dict):
                 continue  # A supplied module instance/class owns its own configuration.
@@ -1166,6 +1179,8 @@ class Recipe:
                 continue
             if context.refresh:
                 mod.setdefault("args", {})["use_cache"] = False
+            if overwrite is not None:
+                mod.setdefault("args", {})["overwrite"] = overwrite
             if context.shared_cache and mod.get("module") not in [
                 "file",
                 "local_fs",
@@ -1366,10 +1381,12 @@ class Recipe:
         self,
         outdir: Optional[str] = None,
         shared_cache: Optional[str] = None,
-        overwrite: bool = False,
+        overwrite: bool | None = None,
         refresh: bool = False,
         ignore_failures: bool = False,
         discover_only: bool | None = None,
+        *,
+        resume: bool | None = None,
     ):
 
         original_cwd = Path.cwd()
@@ -1406,7 +1423,10 @@ class Recipe:
         state_file = Path(base_outdir) / state_filename
 
         completed_tiles = []
-        if state_file.exists() and not overwrite:
+        execution = self.config.get("execution", {})
+
+        effective_resume = execution.get("resume", True) if resume is None else resume
+        if state_file.exists() and not effective_resume:
             try:
                 with open(state_file, "r") as f:
                     completed_tiles = json.load(f)
@@ -1414,9 +1434,9 @@ class Recipe:
                 pass
 
         for target_region, batch_name in self._iter_batches():
-            if batch_name and batch_name in completed_tiles and not overwrite:
+            if batch_name and batch_name in completed_tiles and not effective_resume:
                 logger.info(
-                    f"Skipping completed tile: {batch_name} (use --overwrite to force)"
+                    f"Skipping completed tile: {batch_name} (use --no-resume to force)"
                 )
                 continue
 
@@ -1433,6 +1453,7 @@ class Recipe:
                 tile_dir=tile_dir,
                 shared_cache=abs_cache,
                 refresh=refresh,
+                overwrite=overwrite,
             )
 
             tile_dir.mkdir(parents=True, exist_ok=True)

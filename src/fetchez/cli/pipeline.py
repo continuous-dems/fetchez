@@ -418,6 +418,8 @@ def make_pipeline_config(
     schemas=None,
     threads=1,
     discover_only=False,
+    overwrite=None,
+    resume=None,
 ):
     config = {
         "project": {
@@ -439,6 +441,12 @@ def make_pipeline_config(
         "threads": threads,
         "discover_only": discover_only,
     }
+
+    if overwrite is not None:
+        config["execution"]["overwrite"] = overwrite
+
+    if resume is not None:
+        config["execution"]["resume"] = resume
 
     return config
 
@@ -613,7 +621,20 @@ Bounding box (W/E/S/N)
     ),
 )
 @click.option(
-    "--refresh", is_flag=True, help="Force fresh API fetch, bypassing local cache."
+    "--refresh",
+    is_flag=True,
+    help="Bypass cached discovery results without "
+    "overwriting previously downloaded data.",
+)
+@click.option(
+    "--overwrite/--no-overwrite",
+    default=None,
+    help="Override reuse of previously acquired source files.",
+)
+@click.option(
+    "--resume/--no-resume",
+    default=None,
+    help="Skip previously completed recipe batches.",
 )
 @click.option(
     "--ignore-failures",
@@ -642,6 +663,8 @@ def pipeline_group(
     threads,
     shared_cache,
     refresh,
+    overwrite,
+    resume,
     ignore_failures,
     fail_fast,
     discover_only,
@@ -695,6 +718,8 @@ def process_pipeline(
     threads,
     shared_cache,
     refresh,
+    overwrite,
+    resume,
     ignore_failures,
     fail_fast,
     discover_only,
@@ -752,6 +777,8 @@ def process_pipeline(
         schemas=parsed_schemas,
         threads=threads,
         discover_only=discover_only,
+        overwrite=overwrite,
+        resume=resume,
     )
 
     if export:
