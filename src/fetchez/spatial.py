@@ -34,10 +34,15 @@ logger = logging.getLogger(__name__)
 def region_help_msg():
     return """\b
 Region Formats:
-  xmin/xmax/ymin/ymax      : Bounding box
+  xmin/xmax/ymin/ymax      : Bounding box (default: WGS84)
+  xmin/xmax/ymin/ymax@CRS  : Bounding box in an explicit CRS
   loc:"City,State"         : Geocode place name
   file.geojson             : Bounding box(es) of vector file
-    """
+
+Examples:
+  -119/-118/33/34
+  400000/500000/3700000/3800000@EPSG:32611
+"""
 
 
 def _snap_pixel_boundary(value, tol=1e-9):
