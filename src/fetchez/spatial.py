@@ -1183,9 +1183,9 @@ def yield_parsed_regions(region_str):
         raise
 
     is_batch = len(raw_regions) > 1
-    for _i, r in enumerate(raw_regions):
-        t_reg = Region(*r)
-        # feat_name = f"tile_{i:03d}" if is_batch else None
+
+    for r in raw_regions:
+        t_reg = r.copy()
         feat_name = t_reg.format("fn") if is_batch else None
         yield t_reg, feat_name
 
