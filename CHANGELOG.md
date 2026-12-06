@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-
+- Shared horizontal CRS normalization and CRS-aware region equality and intersection operations.
+- Expanded CRS-aware region construction and serialization.
+- Regression tests for spatial contracts, projected regions, compound CRSs, and increment conversion edge cases.
 - Added the `FetchModule.cache_discovery` class attribute, allowing modules to opt out of persistent discovery caching when discovery is deterministic or caching is unnecessary.
 - Added module-level `refresh` support for regenerating persistent discovery snapshots independently of acquired data.
 - Expanded `fetchez cache info` with per-module statistics, module and age filtering, and verbose inspection of individual discovery snapshots.
@@ -35,7 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
 
 ### Fixed
-
+- Preserve region CRS metadata during parsing, batching, copying, and spatial manipulation.
+- Improve region warping and explicit source CRS fallback.
+- Correct region intersection behavior for invalid, disjoint, and boundary-only overlaps.
+- Correct longitude increment conversion across the antimeridian and validate converted grid increments.
 - Prevented failed or cancelled FTP downloads from removing or corrupting existing acquired files through destination locking, temporary output, and atomic replacement.
 - Prevented unsuccessful discovery refreshes from replacing previously valid discovery snapshots.
 - Excluded discovery refresh settings from deterministic module identity and discovery cache keys.
