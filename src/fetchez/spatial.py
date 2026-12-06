@@ -38,13 +38,6 @@ Region Formats:
   xmin/xmax/ymin/ymax@CRS  : Bounding box in an explicit CRS
   loc:"City,State"         : Geocode place name
   file.geojson             : Bounding box(es) of vector file
-
-* Note: The CRS suffix describes the supplied coordinates;
-it does not request a coordinate transformation.
-
-Examples:
-  -119/-118/33/34
-  400000/500000/3700000/3800000@EPSG:32611
 """
 
 
