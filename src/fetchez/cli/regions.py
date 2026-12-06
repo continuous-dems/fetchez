@@ -253,8 +253,10 @@ def region_transform(region_str, t_srs, s_srs, format):
     try:
         for region, feat_name in yield_parsed_regions(region_str):
             prefix = f"{feat_name}: " if feat_name else ""
-            region.srs = s_srs
-            warped = region.warp(dst_srs=t_srs)
+            warped = region.copy().warp(
+                dst_srs=t_srs,
+                default=s_srs if s_srs is not None else "EPSG:4326",
+            )
             click.echo(f"{prefix}{warped.format(format)}")
 
     except ValueError as e:
