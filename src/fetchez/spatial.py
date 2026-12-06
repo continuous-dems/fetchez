@@ -26,7 +26,7 @@ from pyproj.exceptions import CRSError
 from pyogrio.raw import read
 from pyogrio import read_info
 
-from fetchez.utils import str_or, _linspace
+from fetchez.utils import _linspace
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,19 @@ _LINEAR_METERS = {
     "u": 1200.0 / 3937.0,  # US survey feet
     "t": 1.0,  # legacy approximate meter unit
 }
+
+
+def _validate_converted_increment(result, value, crs, axis):
+    """Ensure a converted increment is finite and positive."""
+
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError(
+            f"Cannot convert increment {value!r} "
+            f"to a positive finite {axis}-axis increment "
+            f"in {crs.to_string()}"
+        )
+
+    return result
 
 
 def _parse_fraction(text):
@@ -166,10 +179,7 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
     if axis not in ("x", "y"):
         raise ValueError("axis must be 'x' or 'y'")
 
-    try:
-        target = CRS.from_user_input(crs)
-    except CRSError as exc:
-        raise ValueError(f"Invalid increment CRS: {crs!r}") from exc
+    target = horizontal_crs(crs)
 
     if not (target.is_geographic or target.is_projected):
         raise ValueError("Increment CRS must be geographic or projected")
@@ -200,7 +210,8 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
             units_to_radians = target.axis_info[
                 0 if axis == "x" else 1
             ].unit_conversion_factor
-            return math.radians(degrees) / units_to_radians
+            result = math.radians(degrees) / units_to_radians
+            return _validate_converted_increment(result, value, target, axis)
 
         if at is None:
             raise ValueError(
@@ -218,22 +229,34 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
             raise ValueError(
                 "Cannot calculate a positive projected increment at this location"
             )
-
-        return result
+        return _validate_converted_increment(result, value, target, axis)
 
     meters = number * _LINEAR_METERS[unit]
     if target.is_projected:
         # Coordinate increments.
         unit_factor = target.axis_info[0 if axis == "x" else 1].unit_conversion_factor
-        return meters / unit_factor
+        result = meters / unit_factor
+        return _validate_converted_increment(result, value, target, axis)
 
     geod = target.get_geod()
     azimuth = 90 if axis == "x" else 0
     lon2, lat2, _ = geod.fwd(lon, lat, azimuth, meters)
-    delta = abs((lon2 - lon) if axis == "x" else (lat2 - lat))
+    # delta = abs((lon2 - lon) if axis == "x" else (lat2 - lat))
     unit_factor = target.axis_info[0 if axis == "x" else 1].unit_conversion_factor
 
-    return math.radians(delta) / unit_factor
+    # return math.radians(delta) / unit_factor
+
+    if axis == "x" and abs(lat) == 90:
+        raise ValueError("Cannot convert a linear longitude increment at a pole")
+
+    if axis == "x":
+        delta = abs(math.remainder(lon2 - lon, 360.0))
+    else:
+        delta = abs(lat2 - lat)
+
+    result = math.radians(delta) / unit_factor
+
+    return _validate_converted_increment(result, value, target, axis)
 
 
 # Older name, public since 0.12.0.
@@ -347,6 +370,25 @@ def parse_increment_pair(value, crs="EPSG:4326", *, at=None):
 
 
 # =============================================================================
+# CRS parsing, etc.
+# =============================================================================
+
+
+def horizontal_crs(value) -> CRS:
+    """Resolve a geographic or projected horizontal CRS."""
+
+    try:
+        crs = CRS.from_user_input(value).to_2d()
+    except CRSError as exc:
+        raise ValueError(f"Invalid horizontal CRS: {value!r}") from exc
+
+    if not (crs.is_geographic or crs.is_projected):
+        raise ValueError(f"Expected a geographic or projected CRS: {value!r}")
+
+    return crs
+
+
+# =============================================================================
 # The Region Class
 # =============================================================================
 
@@ -400,6 +442,25 @@ class Region:
             )
         return False
 
+    def equals(
+        self,
+        other,
+        *,
+        default="EPSG:4326",
+    ) -> bool:
+        """Compare region coordinates and horizontal CRSs."""
+
+        if not isinstance(other, Region):
+            return False
+
+        if not self.valid_p() or not other.valid_p():
+            return False
+
+        return self == other and self.get_crs(default=default).equals(
+            other.get_crs(default=default),
+            ignore_axis_order=True,
+        )
+
     # --- Properties ---
     @property
     def w(self):
@@ -428,6 +489,22 @@ class Region:
     @property
     def xy_region(self):
         return [self.xmin, self.xmax, self.ymin, self.ymax]
+
+    def get_crs(self, default="EPSG:4326") -> CRS:
+        """Return the region's horizontal coordinate system.
+
+        Use default only when no explicit CRS is associated
+        with the region. Does not modify the region.
+        """
+
+        value = self.srs if self.srs is not None else default
+
+        if value is None:
+            raise ValueError("Region has no associated CRS")
+
+        return horizontal_crs(value)
+
+    get_srs = get_crs
 
     # --- Validation ---
     def valid_p(self, check_xy: bool = True) -> bool:
@@ -474,7 +551,7 @@ class Region:
             -180 <= self.xmin < self.xmax <= 180 and -90 <= self.ymin < self.ymax <= 90
         )
 
-    # --- Manipulation ---
+    # --- Manipulation Etc.---
     def copy(self):
         return Region(self.xmin, self.xmax, self.ymin, self.ymax, srs=self.srs)
 
@@ -534,6 +611,9 @@ class Region:
         if not self.valid_p():
             return []
 
+        if not math.isfinite(chunk_size) or chunk_size <= 0:
+            raise ValueError("chunk_size must be positive and finite")
+
         chunks = []
         cur_w = self.xmin
         while cur_w < self.xmax:
@@ -587,6 +667,51 @@ class Region:
         # return list(zip(xs, ys))
         return xs, ys
 
+    def intersection(
+        self,
+        other: "Region",
+        *,
+        default="EPSG:4326",
+    ) -> Optional["Region"]:
+        """Return the positive-area intersection of two regions.
+
+        Both regions must have equivalent horizontal CRSs.
+        Returns None when no positive-area overlap exists.
+        """
+
+        if not self.valid_p() or not other.valid_p():
+            raise ValueError("Cannot intersect invalid regions")
+
+        src_crs = self.get_crs(default=default)
+        other_crs = other.get_crs(default=default)
+
+        if not src_crs.equals(other_crs, ignore_axis_order=True):
+            raise ValueError(
+                "Cannot intersect regions with different CRSs: "
+                f"{src_crs.to_string()} and "
+                f"{other_crs.to_string()}"
+            )
+
+        result = Region(
+            max(self.xmin, other.xmin),
+            min(self.xmax, other.xmax),
+            max(self.ymin, other.ymin),
+            min(self.ymax, other.ymax),
+            srs=src_crs.to_string(),
+        )
+
+        return result if result.valid_p() else None
+
+    def intersects(
+        self,
+        other: "Region",
+        *,
+        default="EPSG:4326",
+    ) -> bool:
+        """Return whether two regions overlap with positive area."""
+
+        return self.intersection(other, default=default) is not None
+
     # --- Export Formats ---
     def to_bbox(self):
         """Export as standard (w, s, e, n) bbox used by many GIS tools."""
@@ -622,6 +747,17 @@ class Region:
     #             ]
     #         ],
     #     }
+
+    def to_string(self, *, include_crs=False):
+        if not self.valid_p():
+            raise ValueError(f"Cannot export invalid region geometry: {self}")
+
+        result = f"{self.w}/{self.e}/{self.s}/{self.n}"
+
+        if include_crs and self.srs is not None:
+            result += f"@{self.get_crs().to_string()}"
+
+        return result
 
     def to_arcgis_envelope(self):
         """Return an ArcGIS REST envelope geometry."""
@@ -847,15 +983,33 @@ class Region:
 
     # --- Constructors ---
     @classmethod
-    def from_list(cls, r_list):
-        if len(r_list) < 4:
-            return None
-        return cls(r_list[0], r_list[1], r_list[2], r_list[3])
+    def from_list(cls, r_list, *, srs=None):
+        """Construct a region from coordinates or another Region."""
+
+        if isinstance(r_list, Region):
+            return cls(
+                *r_list,
+                srs=r_list.srs if srs is None else srs,
+            )
+
+        if len(r_list) == 4:
+            return cls(*r_list, srs=srs)
+
+        if len(r_list) == 5:
+            return cls(
+                *r_list[:4],
+                srs=r_list[4] if srs is None else srs,
+            )
+
+        return None
 
     @classmethod
     def from_string(cls, r_str):
         if not r_str:
             return None
+
+        r_str, r_crs = _split_region_full_string(r_str)
+
         if r_str.startswith("-R"):
             r_str = r_str[2:]
         elif r_str.startswith("--region="):
@@ -865,12 +1019,74 @@ class Region:
         if len(parts) < 4:
             return None
         try:
-            return cls(*[float(x) for x in parts[:4]])
+            r_list = [float(x) for x in parts[:4]]
+
+            if r_crs is not None:
+                r_list.append(r_crs)
+
+            return cls.from_list(r_list)
+
         except ValueError:
             return None
 
+    @classmethod
+    def from_place(cls, query: str, centered: bool = True):
+        """Resolve 'loc:PlaceName' to a bounding box."""
+
+        from .modules.nominatim import Nominatim
+
+        clean_q = query.split(":", 1)[1] if ":" in query else query
+        nom = Nominatim(query=clean_q)
+        nom.run()
+
+        if nom.results:
+            res = nom.results[0]
+            x, y = res.get("x"), res.get("y")
+            if x is None or y is None:
+                return None
+
+            if centered:
+                return cls.from_list(
+                    [x - 0.125, x + 0.125, y - 0.125, y + 0.125, "EPSG:4326"]
+                )
+            else:
+                x_min = math.floor(x * 4) / 4
+                x_max = math.ceil(x * 4) / 4
+                y_min = math.floor(y * 4) / 4
+                y_max = math.ceil(y * 4) / 4
+                return cls.from_list([x_min, x_max, y_min, y_max, "EPSG:4326"])
+        return None
+
+    @classmethod
+    def from_wkb(cls, wkb, meta=None):
+        minx, miny, maxx, maxy = wkb.bounds
+        r = [minx, maxx, miny, maxy]
+
+        if meta is not None:
+            crs = meta.get("crs")
+            if crs is not None:
+                r.append(crs)
+
+        return cls.from_list(r)
+
+    @classmethod
+    def from_vector(cls, fn):
+        if not Path(fn).exists():
+            return None
+
+        info = read_info(fn)
+        minx, miny, maxx, maxy = info["total_bounds"]
+        r = [minx, maxx, miny, maxy]
+
+        crs = info.get("crs")
+        if crs is not None:
+            r.append(crs)
+
+        return cls.from_list(r)
+
     # gtl is (geo-transform, xcount, ycount)
-    def from_geo_transform(cls, gtl):
+    @classmethod
+    def from_geo_transform(cls, gtl, *, srs=None):
         """Import a region from a geotransform list and dimensions."""
 
         geo_transform, x_count, y_count = gtl
@@ -880,7 +1096,7 @@ class Region:
             ymin = geo_transform[3] + geo_transform[5] * y_count
             ymax = geo_transform[3]
 
-            return cls(xmin, xmax, ymin, ymax)
+            return cls(xmin, xmax, ymin, ymax, srs=srs)
         return None
 
     # --- Tranforms ---
@@ -918,24 +1134,28 @@ class Region:
 
         return self
 
-    def warp(self, dst_srs="EPSG:4326"):
-        """Transform region horizontally to a new CRS in place."""
+    def warp(self, dst_srs="EPSG:4326", *, default=None):
+        """Transform region horizontally to a new CRS in place.
 
-        if str_or(self.srs) is None:
+        If the region has no explicit CRS, use default as its
+        source CRS. Without a default, leave it unchanged.
+        """
+
+        if self.srs is None and default is None:
             logger.warning(
-                "Region has no valid associated srs: %s",
-                self.srs,
+                "Region has no associated CRS: %s",
+                self,
             )
             return self
 
         if not self.valid_p():
             raise ValueError(f"Cannot warp invalid region: {self}")
 
-        src_crs = CRS.from_user_input(self.srs)
-        dst_crs = CRS.from_user_input(dst_srs)
+        src_crs = self.get_crs(default=default)
+        dst_crs = horizontal_crs(dst_srs)
 
         if src_crs.equals(dst_crs, ignore_axis_order=True):
-            self.srs = dst_srs
+            self.srs = dst_crs.to_string()
             return self
 
         transformer = Transformer.from_crs(
@@ -963,7 +1183,7 @@ class Region:
             max(trans_x),
             min(trans_y),
             max(trans_y),
-            srs=dst_srs,
+            srs=dst_crs,
         )
 
         if not warped.valid_p():
@@ -973,7 +1193,7 @@ class Region:
         self.xmax = warped.xmax
         self.ymin = warped.ymin
         self.ymax = warped.ymax
-        self.srs = dst_srs
+        self.srs = dst_crs.to_string()
 
         return self
 
@@ -991,33 +1211,17 @@ def region_from_vector(fn: str, single_region: bool = False) -> Optional[List[Re
     try:
         # --- Single Region for entire file ---
         if single_region:
-            info = read_info(fn)
-            minx, miny, maxx, maxy = info["total_bounds"]
-            global_region = Region(minx, maxx, miny, maxy)
-
-            if info.get("crs"):
-                global_region.srs = info.get("crs")
-                global_region.warp()
-
-            return [global_region]
+            return [Region.from_vector(fn)]
 
         meta, fids, geometry_wkb, fields = read(fn, columns=[])
         # --- Region for each feature in vector: ---
         if len(geometry_wkb) > 0:
             # Convert WKB directly to shapely geometries
             for geom in from_wkb(geometry_wkb):
-                if geom:
-                    minx, miny, maxx, maxy = geom.bounds
-                    original_region = Region(minx, maxx, miny, maxy)
+                regions.append(Region.from_wkb(geom, meta))
 
-                    if meta.get("crs"):  # and meta.get("crs").to_epsg() != 4326:
-                        original_region.srs = meta.get("crs")
-                        original_region.warp()
-
-                    regions.append(original_region)
-
-    except Exception as e:
-        logger.exception(f"Failed to parse vector bounds from {fn}: {e}")
+    except Exception:
+        logger.exception(f"Failed to parse vector bounds from {fn}")
 
     return regions
 
@@ -1086,78 +1290,69 @@ def point_from_place(query: str) -> Optional[tuple]:
     return None
 
 
-def region_from_place(query: str, centered: bool = True) -> Optional[Region]:
-    """Resolve 'loc:PlaceName' to a bounding box."""
+# def region_from_place(query: str, centered: bool = True) -> Optional[Region]:
+#     """Resolve 'loc:PlaceName' to a bounding box."""
 
-    from .modules.nominatim import Nominatim
+#     from .modules.nominatim import Nominatim
 
-    clean_q = query.split(":", 1)[1] if ":" in query else query
-    nom = Nominatim(query=clean_q)
-    nom.run()
+#     clean_q = query.split(":", 1)[1] if ":" in query else query
+#     nom = Nominatim(query=clean_q)
+#     nom.run()
 
-    if nom.results:
-        res = nom.results[0]
-        x, y = res.get("x"), res.get("y")
-        if x is None or y is None:
-            return None
+#     if nom.results:
+#         res = nom.results[0]
+#         x, y = res.get("x"), res.get("y")
+#         if x is None or y is None:
+#             return None
 
-        if centered:
-            return Region(x - 0.125, x + 0.125, y - 0.125, y + 0.125)
-        else:
-            x_min = math.floor(x * 4) / 4
-            x_max = math.ceil(x * 4) / 4
-            y_min = math.floor(y * 4) / 4
-            y_max = math.ceil(y * 4) / 4
-            return Region(x_min, x_max, y_min, y_max)
-    return None
+#         if centered:
+#             return Region(x - 0.125, x + 0.125, y - 0.125, y + 0.125)
+#         else:
+#             x_min = math.floor(x * 4) / 4
+#             x_max = math.ceil(x * 4) / 4
+#             y_min = math.floor(y * 4) / 4
+#             y_max = math.ceil(y * 4) / 4
+#             return Region(x_min, x_max, y_min, y_max)
+#     return None
+
+
+def _split_region_full_string(r_string: str) -> tuple[str, str | None]:
+    r_string = r_string
+    target_crs = None
+    if "@" in r_string:
+        r_string, target_crs = r_string.split("@", 1)
+    elif "," in r_string and "EPSG" in r_string.upper():
+        r_string, target_crs = r_string.split(",", 1)
+    return r_string, target_crs
 
 
 def parse_region(input_r: Union[str, List, None]) -> List[Region]:
     """Main function to parse region input into a list of Region objects."""
 
-    def _parse_crs(r_string: str) -> tuple[str, str | None]:
-        # Parse the crs; either appended with `@` or `,`
-        r_string = r_string
-        target_crs = None
-        if "@" in r_string:
-            r_string, target_crs = r_string.split("@", 1)
-        elif "," in r_string and "EPSG" in r_string.upper():
-            r_string, target_crs = r_string.split(",", 1)
-        return r_string, target_crs
-
     if not input_r:
         return []
 
-    target_crs = None
+    _target_crs = None
     regions = []
 
     # Single String
     if isinstance(input_r, str):
-        input_r, target_crs = _parse_crs(input_r)
+        original_r_str = input_r
+        input_r, _target_crs = _split_region_full_string(input_r)
         s_lower = input_r.lower()
-        if s_lower.endswith((".json", ".geojson")):
-            rs = region_from_geojson(input_r)
-            if rs:
-                regions.extend(rs)
-        elif s_lower.endswith((".shp", ".gpkg", ".kml", ".gdb")):
+        if s_lower.endswith((".shp", ".gpkg", ".kml", ".gdb", "json", "geojson")):
             rs = region_from_vector(input_r)
             if rs:
                 regions.extend(rs)
-        elif s_lower.startswith(("loc:", "place:")):
-            r = region_from_place(input_r)
-            if r:
-                r.srs = "EPSG:4326"
-                regions.append(r)
+        elif "/" in s_lower:
+            regions.append(Region.from_string(original_r_str))
         else:
-            r = Region.from_string(input_r)
-            if r is not None:
-                r.srs = target_crs
-                regions.append(r)
+            regions.append(Region.from_place(original_r_str))
 
     # List/Tuple (Coordinate list OR List of strings)
     elif isinstance(input_r, (list, tuple)):
         # Check if it is a single Coordinate List [w, e, s, n]
-        if len(input_r) == 4 and all(isinstance(n, (int, float)) for n in input_r):
+        if len(input_r) >= 4 and all(isinstance(n, (int, float)) for n in input_r[:4]):
             regions.append(Region.from_list(input_r))
         else:
             # Recursive parse for list of identifiers
@@ -1296,6 +1491,7 @@ def region_to_geojson_geom(region: Tuple[float, float, float, float]):
 # Backwards compatibility aliases
 region_from_list = Region.from_list
 region_from_string = Region.from_string
+region_from_place = Region.from_place
 # chunk_region = lambda r, s=1.0: Region.from_list(r).chunk(s) if r else []
 # buffer_region = lambda r, p=5: Region.from_list(r).buffer(p) if r else None
 
@@ -1314,7 +1510,33 @@ def buffer_region(r, p=5):
         return None
 
 
-def regions_reduce(region_a: Region, region_b: Region) -> Region:
+def regions_reduce(region_a, region_b):
+    """Return the overlapping region or an empty Region."""
+
+    if not region_a.valid_p() or not region_b.valid_p():
+        return Region()
+
+    result = region_a.intersection(region_b)
+
+    return result if result is not None else Region()
+
+
+def regions_intersect_p(
+    region_a,
+    region_b,
+    *,
+    default="EPSG:4326",
+):
+    if not region_a.valid_p() or not region_b.valid_p():
+        return False
+
+    return region_a.intersects(
+        region_b,
+        default=default,
+    )
+
+
+def _regions_reduce(region_a: Region, region_b: Region) -> Region:
     """Combine two regions and find their minimum overlapping region."""
 
     region_c = Region()
@@ -1340,14 +1562,16 @@ def regions_reduce(region_a: Region, region_b: Region) -> Region:
     return region_c
 
 
-def regions_intersect_p(region_a: Region, region_b: Region) -> bool:
+def _regions_intersect_p(region_a: Region, region_b: Region) -> bool:
     """Check if two regions intersect."""
 
     if region_a.is_valid() and region_b.is_valid():
-        reduced_region = regions_reduce(region_a, region_b)
+        reduced_region = _regions_reduce(region_a, region_b)
         # Check if the overlap is valid
         if any(reduced_region.xy_region) and not reduced_region.is_valid():
             return False
+    else:
+        return False
 
     return True
 

@@ -332,3 +332,65 @@ def test_increment_pair_single_value_uses_both_axes():
 def test_invalid_increment_pair(value):
     with pytest.raises(ValueError):
         parse_increment_pair(value)
+
+
+@pytest.mark.parametrize("lon", [179.999, -180.001, 539.999])
+def test_linear_increment_wraps_longitude(lon):
+    expected = parse_increment("1000e", at=(0, 35), axis="x")
+    assert parse_increment("1000e", at=(lon, 35), axis="x") == pytest.approx(
+        expected, rel=1e-9
+    )
+
+
+@pytest.mark.parametrize("lat", [-90, 90])
+def test_linear_longitude_increment_at_pole_rejected(lat):
+    with pytest.raises(ValueError):
+        parse_increment("1000e", at=(0, lat), axis="x")
+    with pytest.raises(ValueError):
+        parse_increment_pair("1000e", at=(0, lat))
+
+
+@pytest.mark.parametrize(
+    "value, crs, at",
+    [
+        ("5e-324s", 4326, None),  # angular to geographic underflow
+        ("1e308k", 32611, None),  # linear to projected overflow
+        ("1e308k", 4326, (0, 0)),  # linear to geographic overflow
+        ("1s", 32611, (0, 90)),  # angular to projected invalid displacement
+    ],
+)
+def test_converted_increment_must_be_positive_and_finite(value, crs, at):
+    # Use Y for the projected pole case: its endpoint exceeds 90 degrees.
+    axis = "y" if value == "1s" else "x"
+    with pytest.raises(ValueError):
+        parse_increment(value, crs=crs, at=at, axis=axis)
+    with pytest.raises(ValueError):
+        parse_increment_pair(value, crs=crs, at=at)
+
+
+@pytest.mark.parametrize("crs", ["EPSG:4979", "EPSG:4326+3855"])
+def test_increment_uses_horizontal_component(crs):
+    assert parse_increment_pair("100e", crs=crs, at=(-117, 35)) == pytest.approx(
+        parse_increment_pair("100e", crs=4326, at=(-117, 35))
+    )
+
+
+@pytest.mark.parametrize("crs", [4978, 5703, 999999, "EPSG:4326+garbage"])
+def test_increment_rejects_invalid_horizontal_crs(crs):
+    with pytest.raises(ValueError):
+        parse_increment_pair("1s", crs=crs)
+
+
+@pytest.mark.parametrize(
+    "value, crs, at",
+    [
+        ("1s", 4326, None),
+        ("100e", 4326, (-117, 35)),
+        ("1s", 32611, (-117, 35)),
+        ("100e", 32611, None),
+        ("100e", 2230, None),
+    ],
+)
+def test_increment_pair_positive_finite_contract(value, crs, at):
+    x, y = parse_increment_pair(value, crs=crs, at=at)
+    assert all(math.isfinite(v) and v > 0 for v in (x, y))

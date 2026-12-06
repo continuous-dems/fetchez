@@ -1,11 +1,9 @@
-"""Regression and proposed-contract tests for fetchez.spatial.Region exports.
+"""Regression and contract tests for fetchez.spatial.Region exports.
 
 Run in the Fetchez checkout:
     pytest -q tests/spatial/test_region_formats.py
 
-The tests prefixed ``test_proposed_`` describe enhancements discussed for Region:
-``format('wkt')``, ``format('geojson')``, ``format('arcgis')``, and
-``to_arcgis_envelope()``. They intentionally fail until implemented.
+Covers legacy coordinate formats, geometry exports, and CRS-preserving strings.
 """
 
 import json
@@ -123,7 +121,7 @@ def test_unresolvable_arcgis_crs_is_not_mislabeled():
 @pytest.mark.parametrize(
     "method", ["to_wkt", "to_geojson_geometry", "to_arcgis_envelope"]
 )
-def test_proposed_invalid_region_rejected_by_geometry_exports(method):
+def test_invalid_region_rejected_by_geometry_exports(method):
     invalid = Region(10, 0, 0, 10, srs="EPSG:4326")
     with pytest.raises(ValueError, match="(?i)invalid|bounds|region"):
         getattr(invalid, method)()
@@ -152,3 +150,20 @@ def test_new_format_methods_do_not_mutate_region(region):
     for style in ("wkt", "geojson", "arcgis"):
         region.format(style)
     assert (tuple(region), region.srs) == before
+
+
+@pytest.mark.parametrize("srs", ["EPSG:4326", "EPSG:32611", "EPSG:4269+5703"])
+def test_region_string_round_trip_with_crs(srs):
+    region = Region(1, 2, 3, 4, srs=srs)
+    before = (tuple(region), region.srs)
+    assert region.to_string() == "1.0/2.0/3.0/4.0"
+    restored = Region.from_string(region.to_string(include_crs=True))
+    assert restored.equals(region)
+    assert (tuple(region), region.srs) == before
+
+
+def test_region_string_round_trip_without_crs():
+    region = Region(1, 2, 3, 4)
+    restored = Region.from_string(region.to_string(include_crs=True))
+    assert tuple(restored) == tuple(region)
+    assert restored.srs is None
