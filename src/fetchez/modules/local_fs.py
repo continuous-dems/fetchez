@@ -125,10 +125,10 @@ class LocalFS(FetchModule):
         if inf_path.exists():
             file_region = self._read_inf(inf_path)
 
-        if file_region.get_srs() is None:
-            file_region.srs = "EPSG:4326"
-
         if file_region and self.wgs_region:
+            if file_region.get_srs() is None:
+                file_region.srs = "EPSG:4326"
+
             if not regions_intersect_p(self.wgs_region, file_region):
                 logger.debug(f"Skipping {file_path.name}: Outside spatial bounds.")
                 return False
