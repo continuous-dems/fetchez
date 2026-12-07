@@ -16,7 +16,7 @@ import click
 import json
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
-from fetchez.spatial import yield_parsed_regions, parse_region
+from fetchez.spatial import yield_parsed_regions, parse_region, parse_increments
 
 REGION_COMMANDS = [
     "info",
@@ -317,9 +317,8 @@ def region_buffer(region_str, format, out, prefix, with_name, t_srs, pct):
 @target_srs_dec
 @click.option(
     "--size",
-    type=float,
     required=True,
-    help="Tile size in decimal degrees (e.g., 0.25 for 1/4 degree tiles).",
+    help="Tile size in fetchez increments (e.g., 0.25d for 1/4 degree tiles).",
 )
 @click.option("--snap", is_flag=True, help="Snap the region to the given size")
 @click.option(
@@ -337,10 +336,11 @@ def region_split(
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+        chunk_size = parse_increments(size)
 
         for region, _ in yield_parsed_regions(regions):
             for tile in region.chunk(
-                chunk_size=size,
+                chunk_size=chunk_size,
                 snap=snap or snap_to_nearest,
                 snap_to_nearest=snap_to_nearest,
             ):
@@ -479,9 +479,8 @@ def region_center(region_str, format, out, prefix, with_name, t_srs):
 @target_srs_dec
 @click.option(
     "--step",
-    type=float,
     required=True,
-    help="Tile step in decimal degrees (e.g., 0.25 for 1/4 degree tiles).",
+    help="Tile step in fetchez increments (e.g., 0.25d for 1/4 degree step).",
 )
 @click.option(
     "--to-nearest",
@@ -504,8 +503,9 @@ def region_snap(region_str, format, out, prefix, with_name, t_srs, step, to_near
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         snapped_regions = []
+        chunk_step = parse_increments(step)
         for region in regions:
-            snapped_regions.append(region.align(step=step, to_nearest=to_nearest))
+            snapped_regions.append(region.align(step=chunk_step, to_nearest=to_nearest))
 
         if out is not None:
             regions_to_geojson(snapped_regions, prefix, out=out)
