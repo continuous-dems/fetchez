@@ -321,7 +321,15 @@ def region_buffer(region_str, format, out, prefix, with_name, t_srs, pct):
     required=True,
     help="Tile size in decimal degrees (e.g., 0.25 for 1/4 degree tiles).",
 )
-def region_split(region_str, format, out, prefix, with_name, size, t_srs):
+@click.option("--snap", is_flag=True, help="Snap the region to the given size")
+@click.option(
+    "--snap-to-nearest",
+    is_flag=True,
+    help="Snap the region to the given size using the nearest method",
+)
+def region_split(
+    region_str, format, out, prefix, with_name, t_srs, size, snap, snap_to_nearest
+):
     """Split a region into a GeoJSON tileset for batch processing.
 
     Example: fetchez region split loc:"California" --size 0.5 -O cali_tiles.geojson
@@ -331,7 +339,11 @@ def region_split(region_str, format, out, prefix, with_name, size, t_srs):
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         for region, _ in yield_parsed_regions(regions):
-            for tile in region.chunk(chunk_size=size):
+            for tile in region.chunk(
+                chunk_size=size,
+                snap=snap or snap_to_nearest,
+                snap_to_nearest=snap_to_nearest,
+            ):
                 regions.append(tile)
 
         if out is not None:

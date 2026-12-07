@@ -386,13 +386,21 @@ def horizontal_crs(value) -> CRS:
 # =============================================================================
 
 
-def round_to_step(val, step=0.25, direction="nearest"):
+def _count_decimals(num):
+    from decimal import Decimal
+
+    d = Decimal(str(num))
+    exponent = d.as_tuple().exponent
+    return abs(exponent) if exponent < 0 else 0
+
+
+def _round_to_step(val, step=0.25, direction="nearest"):
     if direction == "up":
-        return math.ceil(val / step) * step
+        return round(math.ceil(val / step) * step, _count_decimals(step))
     elif direction == "down":
-        return math.floor(val / step) * step
+        return round(math.floor(val / step) * step, _count_decimals(step))
     else:
-        return round(val / step) * step
+        return round(round(val / step) * step, _count_decimals(step))
 
 
 class Region:
@@ -607,7 +615,9 @@ class Region:
             return (None, None)
         return ((self.xmin + self.xmax) / 2.0, (self.ymin + self.ymax) / 2.0)
 
-    def chunk(self, chunk_size: float = 1.0) -> List["Region"]:
+    def chunk(
+        self, chunk_size: float = 1.0, snap=False, snap_to_nearest=False
+    ) -> List["Region"]:
         """Split into smaller sub-regions."""
 
         if not self.valid_p():
@@ -632,6 +642,9 @@ class Region:
                 # Check for tiny slivers
                 if (next_w - cur_w > 1e-9) and (next_s - cur_s > 1e-9):
                     chunk_region = Region(cur_w, next_w, cur_s, next_s, srs=self.srs)
+                    if snap:
+                        chunk_region.align(step=chunk_size, to_nearest=snap_to_nearest)
+
                     chunks.append(chunk_region)
 
                 cur_s = next_s
@@ -760,16 +773,16 @@ class Region:
         if step <= 0:
             raise ValueError("Cannot step to zero")
 
-        self.xmin = round_to_step(
+        self.xmin = _round_to_step(
             self.xmin, step, direction="down" if not to_nearest else "nearest"
         )
-        self.xmax = round_to_step(
+        self.xmax = _round_to_step(
             self.xmax, step, direction="up" if not to_nearest else "nearest"
         )
-        self.ymin = round_to_step(
+        self.ymin = _round_to_step(
             self.ymin, step, direction="down" if not to_nearest else "nearest"
         )
-        self.ymax = round_to_step(
+        self.ymax = _round_to_step(
             self.ymax, step, direction="up" if not to_nearest else "nearest"
         )
 
