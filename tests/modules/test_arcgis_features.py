@@ -89,7 +89,7 @@ def test_arcgis_recipe_and_cache(run_recipe, stub_arcgis):
         }
 
     stub_arcgis(response)
-    result = run()
+    result = run("--no-resume")
     assert result.exit_code == 0, result.output
     (path,) = cache.rglob("*.geojson")
     source = json.loads(path.read_text(encoding="utf-8"))
@@ -97,26 +97,26 @@ def test_arcgis_recipe_and_cache(run_recipe, stub_arcgis):
     assert source["fetchez"]["feature_count"] == 3
     assert calls == ["inventory", [4, 7], [9]]
 
-    result = run()
+    result = run("--no-resume")
     assert result.exit_code == 0, result.output
     assert calls == ["inventory", [4, 7], [9]]
 
-    result = run("--refresh")
+    result = run("--refresh", "--no-resume")
     assert result.exit_code == 0, result.output
     assert calls == ["inventory", [4, 7], [9]]
 
     source["features"][0]["properties"]["name"] = "Changed"
     path.write_text(json.dumps(source), encoding="utf-8")
-    result = run()
+    result = run("--no-resume")
     assert result.exit_code == 1, result.output
     assert "Invalid ArcGIS cache entry" in result.output
 
-    result = run("--refresh")
+    result = run("--refresh", "--no-resume")
     assert result.exit_code == 1, result.output
     assert "--overwrite" in result.output
     assert calls == ["inventory", [4, 7], [9]]
 
-    result = run("--overwrite")
+    result = run("--overwrite", "--no-resume")
     assert result.exit_code == 0, result.output
     assert calls == ["inventory", [4, 7], [9]] * 2
     restored = json.loads(path.read_text(encoding="utf-8"))
@@ -175,7 +175,7 @@ def test_failed_overwrite_preserves_previous_collection(run_recipe, stub_arcgis)
     (path,) = cache.rglob("*.geojson")
     before = path.read_bytes()
     valid = False
-    result = run("--overwrite")
+    result = run("--overwrite", "--no-resume")
     assert result.exit_code != 0, result.output
     assert path.read_bytes() == before
 
