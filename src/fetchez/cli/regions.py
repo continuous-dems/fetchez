@@ -232,6 +232,15 @@ def region_info(region_str, format, prefix, with_name, t_srs, want_json):
             regions_info[region_name].setdefault(
                 "geographic", region.is_geographic_envelope()
             )
+            regions_info[region_name].setdefault(
+                "wgs_region",
+                region.copy()
+                .warp(
+                    dst_srs="EPSG:4326",
+                    default="EPSG:4326",
+                )
+                .format(format),
+            )
 
         if want_json:
             click.echo(json.dumps(regions_info, indent=2))
@@ -294,15 +303,14 @@ def region_buffer(region_str, format, out, prefix, with_name, t_srs, pct):
     """
 
     try:
-        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+        regions = init_regions(region_str, t_srs=t_srs)
 
-        for region, _feat_name in yield_parsed_regions(regions):
-            regions.append(region.copy().buffer(pct=pct))
+        buffered_regions = [region.copy().buffer(pct=pct) for region in regions]
 
         if out is not None:
-            regions_to_geojson(regions, prefix, out=out)
+            regions_to_geojson(buffered_regions, prefix, out=out)
         else:
-            emit_regions(regions, format, prefix, with_name=with_name)
+            emit_regions(buffered_regions, format, prefix, with_name=with_name)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -338,18 +346,20 @@ def region_split(
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
         chunk_size = parse_increments(size)
 
-        for region, _ in yield_parsed_regions(regions):
+        tiles = [
+            tile
+            for region in regions
             for tile in region.chunk(
                 chunk_size=chunk_size,
                 snap=snap or snap_to_nearest,
                 snap_to_nearest=snap_to_nearest,
-            ):
-                regions.append(tile)
+            )
+        ]
 
         if out is not None:
-            regions_to_geojson(regions, prefix, out=out)
+            regions_to_geojson(tiles, prefix, out=out)
         else:
-            emit_regions(regions, format, prefix, with_name=with_name)
+            emit_regions(tiles, format, prefix, with_name=with_name)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -364,8 +374,8 @@ def region_split(
 @target_srs_dec
 @click.option(
     "--s-srs",
-    default="EPSG:4326",
-    help="Source spatial reference system (default: EPSG:4326).",
+    default=None,
+    help="Source spatial reference system.",
 )
 def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
     """Transform a region to a new coordinate reference system.
@@ -376,7 +386,7 @@ def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
     """
 
     try:
-        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+        regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
 
         if out is not None:
             regions_to_geojson(regions, prefix, out=out)
