@@ -705,6 +705,40 @@ class Region:
 
         return self.intersection(other, default=default) is not None
 
+    def merge(
+        self,
+        other: "Region",
+        *,
+        default="EPSG:4326",
+    ) -> Optional["Region"]:
+        """Return the combined region of two regions.
+
+        Both regions must have equivalent horizontal CRSs.
+        """
+
+        if not self.valid_p() or not other.valid_p():
+            raise ValueError("Cannot merge invalid regions")
+
+        src_crs = self.get_crs(default=default)
+        other_crs = other.get_crs(default=default)
+
+        if not src_crs.equals(other_crs, ignore_axis_order=True):
+            raise ValueError(
+                "Cannot intersect regions with different CRSs: "
+                f"{src_crs.to_string()} and "
+                f"{other_crs.to_string()}"
+            )
+
+        result = Region(
+            min(self.xmin, other.xmin),
+            max(self.xmax, other.xmax),
+            min(self.ymin, other.ymin),
+            max(self.ymax, other.ymax),
+            srs=src_crs.to_string(),
+        )
+
+        return result if result.valid_p() else None
+
     # --- Export Formats ---
     def to_bbox(self):
         """Export as standard (w, s, e, n) bbox used by many GIS tools."""

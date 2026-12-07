@@ -18,7 +18,7 @@ import json
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import yield_parsed_regions
 
-REGION_COMMANDS = ["info", "echo", "buffer", "split", "transform"]
+REGION_COMMANDS = ["info", "echo", "buffer", "split", "transform", "intersect", "merge"]
 
 
 def region_dec(f):
@@ -31,6 +31,7 @@ def region_dec(f):
         help="Bounding box (W/E/S/N)",
         hidden=False,
         required=True,
+        multiple=True,
     )(f)
     return f
 
@@ -331,6 +332,80 @@ def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
             regions_to_geojson(regions, prefix, out=out)
         else:
             emit_regions(regions, format, prefix, with_name=with_name)
+
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@regions_group.command("intersect", cls=FetchezMainCommand)
+@region_dec
+@format_dec
+@out_dec
+@prefix_dec
+@with_name_dec
+@click.option("--t-srs", help="Target spatial reference system (e.g., EPSG:3857).")
+def region_intersect(region_str, format, out, prefix, with_name, t_srs):
+    """Return the region of intersection between given regions."""
+
+    try:
+        regions = []
+        for region, _feat_name in yield_parsed_regions(region_str):
+            regions.append(
+                region.copy().warp(
+                    dst_srs=t_srs or "EPSG:4326",
+                    default="EPSG:4326",
+                )
+            )
+
+        intersection_region = regions[0].copy()
+        for region in regions[1:]:
+            if intersection_region is not None:
+                intersection_region = intersection_region.intersection(
+                    other=region, default=t_srs or "EPSG:4326"
+                )
+
+        if intersection_region is not None:
+            if out is not None:
+                regions_to_geojson([intersection_region], prefix, out=out)
+            else:
+                emit_regions([intersection_region], format, prefix, with_name=with_name)
+
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@regions_group.command("merge", cls=FetchezMainCommand)
+@region_dec
+@format_dec
+@out_dec
+@prefix_dec
+@with_name_dec
+@click.option("--t-srs", help="Target spatial reference system (e.g., EPSG:3857).")
+def region_merge(region_str, format, out, prefix, with_name, t_srs):
+    """Return the merged region of the given regions."""
+
+    try:
+        regions = []
+        for region, _feat_name in yield_parsed_regions(region_str):
+            regions.append(
+                region.copy().warp(
+                    dst_srs=t_srs or "EPSG:4326",
+                    default="EPSG:4326",
+                )
+            )
+
+        merged_region = regions[0].copy()
+        for region in regions[1:]:
+            if merged_region is not None:
+                merged_region = merged_region.merge(
+                    other=region, default=t_srs or "EPSG:4326"
+                )
+
+        if merged_region is not None:
+            if out is not None:
+                regions_to_geojson([merged_region], prefix, out=out)
+            else:
+                emit_regions([merged_region], format, prefix, with_name=with_name)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
