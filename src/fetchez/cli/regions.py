@@ -205,49 +205,45 @@ def regions_group():  # ctx, region_str):
 @with_name_dec
 @target_srs_dec
 @click.option(
-    "--want-json",
+    "--as-json",
     is_flag=True,
     help="Output information as json",
 )
-def region_info(region_str, format, prefix, with_name, t_srs, want_json):
+def region_info(region_str, format, prefix, with_name, t_srs, as_json):
     """Parse a region and return information about it"""
 
-    regions_info = {}
     try:
+        regions_info = []
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
-        for region, feat_name in yield_parsed_regions(regions):
-            region_name = named_region(
-                region, format, prefix, feat_name, with_name=with_name
-            )
-            regions_info.setdefault(region_name, {})
-            regions_info[region_name].setdefault("region", region.format(format))
-            regions_info[region_name].setdefault("CRS", region.get_crs().to_epsg())
-            regions_info[region_name].setdefault("w", region.w)
-            regions_info[region_name].setdefault("e", region.e)
-            regions_info[region_name].setdefault("s", region.s)
-            regions_info[region_name].setdefault("n", region.n)
-            regions_info[region_name].setdefault("center", region.center())
-            regions_info[region_name].setdefault("valid", region.valid_p())
-            regions_info[region_name].setdefault(
-                "geographic", region.is_geographic_envelope()
-            )
-            regions_info[region_name].setdefault(
-                "wgs_region",
-                region.copy()
-                .warp(
-                    dst_srs="EPSG:4326",
-                    default="EPSG:4326",
-                )
-                .format(format),
+        for region in regions:
+            crs = region.get_crs()
+
+            regions_info.append(
+                {
+                    "name": region.format("fn"),
+                    "region": region.to_string(include_crs=True),
+                    "crs": crs.to_string(),
+                    "epsg": crs.to_epsg(),
+                    "width": region.width,
+                    "height": region.height,
+                    "center": region.center(),
+                    "valid": region.valid_p(),
+                    "geographic": crs.is_geographic,
+                }
             )
 
-        if want_json:
+        if as_json:
             click.echo(json.dumps(regions_info, indent=2))
         else:
-            for key, _value in regions_info.items():
-                click.echo(f"name: {key}")
-                for k, v in regions_info.get(key).items():
+            for region in regions_info:
+                # click.echo(f"name: {key}")
+                if with_name:
+                    region["name"] = named_region(
+                        region, format, prefix, region.get("name"), with_name=with_name
+                    )
+
+                for k, v in region.items():
                     click.echo(f"{k}: {v}")
                 click.echo("------")
 
