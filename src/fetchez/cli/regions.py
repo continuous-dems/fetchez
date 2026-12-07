@@ -18,7 +18,16 @@ import json
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import yield_parsed_regions, parse_region
 
-REGION_COMMANDS = ["info", "echo", "buffer", "split", "transform", "intersect", "merge"]
+REGION_COMMANDS = [
+    "info",
+    "echo",
+    "buffer",
+    "split",
+    "transform",
+    "intersect",
+    "merge",
+    "snap",
+]
 
 
 def region_dec(f):
@@ -444,6 +453,51 @@ def region_center(region_str, format, out, prefix, with_name, t_srs):
                 region, format, prefix, region.format("fn"), with_name=with_name
             )
             click.echo(f"{f'{region_name}: ' if with_name else ''}{region.center()}")
+
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@regions_group.command("snap", cls=FetchezMainCommand)
+@region_dec
+@format_dec
+@out_dec
+@prefix_dec
+@with_name_dec
+@target_srs_dec
+@click.option(
+    "--step",
+    type=float,
+    required=True,
+    help="Tile step in decimal degrees (e.g., 0.25 for 1/4 degree tiles).",
+)
+@click.option(
+    "--to-nearest",
+    is_flag=True,
+    help="Snap to the nearest value, rather than up/down from min/max.",
+)
+def region_snap(region_str, format, out, prefix, with_name, t_srs, step, to_nearest):
+    """Snap the region to the given step.
+
+    e.g.
+    snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25 --to-nearest
+    -R-80.25/-80.0/25.75/26.0
+
+    snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25
+    -R-80.5/-80.0/25.5/26.0
+    """
+
+    try:
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
+        snapped_regions = []
+        for region in regions:
+            snapped_regions.append(region.align(step=step, to_nearest=to_nearest))
+
+        if out is not None:
+            regions_to_geojson(snapped_regions, prefix, out=out)
+        else:
+            emit_regions(snapped_regions, format, prefix, with_name=with_name)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc

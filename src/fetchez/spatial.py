@@ -386,6 +386,15 @@ def horizontal_crs(value) -> CRS:
 # =============================================================================
 
 
+def round_to_step(val, step=0.25, direction="nearest"):
+    if direction == "up":
+        return math.ceil(val / step) * step
+    elif direction == "down":
+        return math.floor(val / step) * step
+    else:
+        return round(val / step) * step
+
+
 class Region:
     """A geospatial bounding box object.
 
@@ -739,6 +748,32 @@ class Region:
         )
 
         return result if result.valid_p() else None
+
+    def align(
+        self,
+        step=0.25,
+        to_nearest=False,
+    ):
+        if not self.valid_p():
+            raise ValueError("Cannot snap invalid region")
+
+        if step <= 0:
+            raise ValueError("Cannot step to zero")
+
+        self.xmin = round_to_step(
+            self.xmin, step, direction="down" if not to_nearest else "nearest"
+        )
+        self.xmax = round_to_step(
+            self.xmax, step, direction="up" if not to_nearest else "nearest"
+        )
+        self.ymin = round_to_step(
+            self.ymin, step, direction="down" if not to_nearest else "nearest"
+        )
+        self.ymax = round_to_step(
+            self.ymax, step, direction="up" if not to_nearest else "nearest"
+        )
+
+        return self
 
     # --- Export Formats ---
     def to_bbox(self):
