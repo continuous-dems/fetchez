@@ -816,6 +816,9 @@ class Region:
         elif style == "arcgis":
             return json.dumps(self.to_arcgis_envelope())
 
+        elif style == "crs":
+            return self.to_string(include_crs=True)
+
         return str(self)
 
     def srcwin(self, geo_transform, x_count, y_count, node="grid"):

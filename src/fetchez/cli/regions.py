@@ -41,7 +41,21 @@ def format_dec(f):
     f = click.option(
         "--format",
         "-F",
-        type=click.Choice(["gmt", "bbox", "wkt", "geojson", "fn"]),
+        type=click.Choice(
+            [
+                "gmt",
+                "bbox",
+                "wkt",
+                "geojson",
+                "fn",
+                "region",
+                "crs",
+                "bbox_wesn",
+                "arcgis",
+                "json",
+                "csv",
+            ]
+        ),
         default="gmt",
         help="Output format.",
     )(f)
