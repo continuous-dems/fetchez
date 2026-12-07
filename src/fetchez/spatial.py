@@ -1381,7 +1381,7 @@ def yield_parsed_regions(region_str):
         logger.error(f"Error parsing region '{region_str}': {e}")
         raise
 
-    is_batch = len(raw_regions) > 1
+    is_batch = len(raw_regions) > 0
 
     for r in raw_regions:
         t_reg = r.copy()

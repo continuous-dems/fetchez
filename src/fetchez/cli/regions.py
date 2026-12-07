@@ -88,12 +88,24 @@ def out_dec(f):
     return f
 
 
+def named_region(region, format, prefix, feat_name, with_name=False):
+    prefix_name = f"{prefix}_{feat_name}" if (feat_name and with_name) else ""
+    return prefix_name
+
+
 def emit_regions(regions, format, prefix, with_name=False, out=None):
     """Write regions in the requested output representation."""
 
     for region, feat_name in yield_parsed_regions(regions):
-        prefix_name = f"{prefix}_{feat_name}: " if (feat_name and with_name) else ""
-        click.echo(f"{prefix_name}{region.format(format)}")
+        region_name = named_region(
+            region, format, prefix, feat_name, with_name=with_name
+        )
+        region_formatted = region.format(format)
+
+        if with_name:
+            click.echo(f"{region_name}: {region_formatted}")
+        else:
+            click.echo(region_formatted)
 
 
 def regions_to_geojson(regions, prefix, out=None):
@@ -146,6 +158,51 @@ def regions_group():  # ctx, region_str):
     """
 
     pass
+
+
+@regions_group.command("info", cls=FetchezMainCommand)
+@region_dec
+@format_dec
+@prefix_dec
+@with_name_dec
+@click.option(
+    "--want-json",
+    is_flag=True,
+    help="Output information as json",
+)
+def region_info(region_str, format, prefix, with_name, want_json):
+    """Parse a region and return information about it"""
+
+    regions_info = {}
+    try:
+        for region, feat_name in yield_parsed_regions(region_str):
+            region_name = named_region(
+                region, format, prefix, feat_name, with_name=with_name
+            )
+            regions_info.setdefault(region_name, {})
+            regions_info[region_name].setdefault("region", region.format(format))
+            regions_info[region_name].setdefault("CRS", region.get_crs().to_epsg())
+            regions_info[region_name].setdefault("w", region.w)
+            regions_info[region_name].setdefault("e", region.e)
+            regions_info[region_name].setdefault("s", region.s)
+            regions_info[region_name].setdefault("n", region.n)
+            regions_info[region_name].setdefault("center", region.center())
+            regions_info[region_name].setdefault("valid", region.valid_p())
+            regions_info[region_name].setdefault(
+                "geographic", region.is_geographic_envelope()
+            )
+
+        if want_json:
+            click.echo(json.dumps(regions_info, indent=2))
+        else:
+            for key, _value in regions_info.items():
+                click.echo(f"name: {key}")
+                for k, v in regions_info.get(key).items():
+                    click.echo(f"{k}: {v}")
+                click.echo("------")
+
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @regions_group.command("echo", cls=FetchezMainCommand)
