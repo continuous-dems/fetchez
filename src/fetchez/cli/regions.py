@@ -76,12 +76,17 @@ def regions_group():  # ctx, region_str):
     help="Output format.",
 )
 @click.option(
+    "--prefix",
+    default="tile",
+    help="Prefix for the generated tile names (default: 'tile').",
+)
+@click.option(
     "--with-name",
     is_flag=True,
     help="Include generated tile name.",
 )
 # @click.pass_context
-def region_echo(region_str, format, with_name):
+def region_echo(region_str, format, prefix, with_name):
     """Parse a region and echo it to stdout.
 
     Useful for geocoding a location and piping it to another command.
@@ -91,8 +96,8 @@ def region_echo(region_str, format, with_name):
     # region_str = region_str or ctx.obj.get("region_str")
     try:
         for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if (feat_name and with_name) else ""
-            click.echo(f"{prefix}{region.format(format)}")
+            prefix_name = f"{prefix}_{feat_name}: " if (feat_name and with_name) else ""
+            click.echo(f"{prefix_name}{region.format(format)}")
 
     except ValueError as e:
         click.secho(str(e), fg="red", err=True)
@@ -117,8 +122,18 @@ def region_echo(region_str, format, with_name):
     type=click.Choice(["gmt", "bbox", "wkt", "geojson", "fn"]),
     default="gmt",
 )
+@click.option(
+    "--prefix",
+    default="tile",
+    help="Prefix for the generated tile names (default: 'tile').",
+)
+@click.option(
+    "--with-name",
+    is_flag=True,
+    help="Include generated tile name.",
+)
 # @click.pass_context
-def region_buffer(region_str, pct, format):
+def region_buffer(region_str, pct, format, prefix, with_name):
     """Expand a bounding box by a given percentage.
 
     Example: fetchez regions --region -120/-119/34/35 buffer --pct 10
@@ -127,9 +142,9 @@ def region_buffer(region_str, pct, format):
     # region_str = ctx.obj.get("region_str")
     try:
         for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if feat_name else ""
+            prefix_name = f"{prefix}_{feat_name}: " if (feat_name and with_name) else ""
             buffered = region.copy().buffer(pct=pct)
-            click.echo(f"{prefix}{buffered.format(format)}")
+            click.echo(f"{prefix_name}{buffered.format(format)}")
 
     except ValueError as e:
         click.secho(str(e), fg="red", err=True)
@@ -152,8 +167,13 @@ def region_buffer(region_str, pct, format):
     default="tile",
     help="Prefix for the generated tile names (default: 'tile').",
 )
+@click.option(
+    "--with-name",
+    is_flag=True,
+    help="Include generated tile name.",
+)
 # @click.pass_context
-def region_split(region_str, size, out, prefix):
+def region_split(region_str, size, out, prefix, with_name):
     """Split a region into a GeoJSON tileset for batch processing.
 
     Example: fetchez region split loc:"California" --size 0.5 -O cali_tiles.geojson
@@ -213,28 +233,33 @@ def region_split(region_str, size, out, prefix):
     help="Output format.",
 )
 @click.option(
+    "--prefix",
+    default="tile",
+    help="Prefix for the generated tile names (default: 'tile').",
+)
+@click.option(
     "--with-name",
     is_flag=True,
     help="Include generated tile name.",
 )
 # @click.pass_context
-def region_transform(region_str, t_srs, s_srs, format, with_name):
+def region_transform(region_str, t_srs, s_srs, format, prefix, with_name):
     """Transform a region to a new coordinate reference system.
 
     Densifies the boundary before projecting to ensure safe encapsulation.
 
-    Example: fetchez region transform loc:"San Francisco" --t-srs EPSG:3857
+    Example: fetchez region transform -R loc:"San Francisco" --t-srs EPSG:3857
     """
 
     # region_str = ctx.obj.get("region_str")
     try:
         for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if (feat_name and with_name) else ""
+            prefix_name = f"{prefix}_{feat_name}: " if (feat_name and with_name) else ""
             warped = region.copy().warp(
                 dst_srs=t_srs,
                 default=s_srs if s_srs is not None else "EPSG:4326",
             )
-            click.echo(f"{prefix}{warped.format(format)}")
+            click.echo(f"{prefix_name}{warped.format(format)}")
 
     except ValueError as e:
         click.secho(str(e), fg="red", err=True)
