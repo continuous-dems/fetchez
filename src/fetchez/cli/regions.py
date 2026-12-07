@@ -75,8 +75,13 @@ def regions_group():  # ctx, region_str):
     default="gmt",
     help="Output format.",
 )
+@click.option(
+    "--with-name",
+    is_flag=True,
+    help="Include generated tile name.",
+)
 # @click.pass_context
-def region_echo(region_str, format):
+def region_echo(region_str, format, with_name):
     """Parse a region and echo it to stdout.
 
     Useful for geocoding a location and piping it to another command.
@@ -86,16 +91,16 @@ def region_echo(region_str, format):
     # region_str = region_str or ctx.obj.get("region_str")
     try:
         for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if feat_name else ""
+            prefix = f"{feat_name}: " if (feat_name and with_name) else ""
             click.echo(f"{prefix}{region.format(format)}")
 
     except ValueError as e:
-        click.secho(str(e), fg="red")
+        click.secho(str(e), fg="red", err=True)
         sys.exit(1)
 
     # except AttributeError as e:
     #     click.echo(ctx.get_help())
-    #     click.secho(str(e), fg="red")
+    #     click.secho(str(e), fg="red", err=True)
 
 
 @regions_group.command("buffer", cls=FetchezMainCommand)
@@ -127,7 +132,7 @@ def region_buffer(region_str, pct, format):
             click.echo(f"{prefix}{buffered.format(format)}")
 
     except ValueError as e:
-        click.secho(str(e), fg="red")
+        click.secho(str(e), fg="red", err=True)
         sys.exit(1)
 
 
@@ -181,11 +186,12 @@ def region_split(region_str, size, out, prefix):
         click.secho(
             f"Generated {len(features)} tiles and saved to: {out}",
             fg="green",
+            err=True,
         )
-        click.echo(f"Run these using: fetchez run my_recipe.yaml {out}")
+        click.echo(f"Run these using: fetchez run my_recipe.yaml {out}", err=True)
 
     except ValueError as e:
-        click.secho(str(e), fg="red")
+        click.secho(str(e), fg="red", err=True)
         sys.exit(1)
 
 
@@ -206,8 +212,13 @@ def region_split(region_str, size, out, prefix):
     default="gmt",
     help="Output format.",
 )
+@click.option(
+    "--with-name",
+    is_flag=True,
+    help="Include generated tile name.",
+)
 # @click.pass_context
-def region_transform(region_str, t_srs, s_srs, format):
+def region_transform(region_str, t_srs, s_srs, format, with_name):
     """Transform a region to a new coordinate reference system.
 
     Densifies the boundary before projecting to ensure safe encapsulation.
@@ -218,7 +229,7 @@ def region_transform(region_str, t_srs, s_srs, format):
     # region_str = ctx.obj.get("region_str")
     try:
         for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if feat_name else ""
+            prefix = f"{feat_name}: " if (feat_name and with_name) else ""
             warped = region.copy().warp(
                 dst_srs=t_srs,
                 default=s_srs if s_srs is not None else "EPSG:4326",
@@ -226,5 +237,5 @@ def region_transform(region_str, t_srs, s_srs, format):
             click.echo(f"{prefix}{warped.format(format)}")
 
     except ValueError as e:
-        click.secho(str(e), fg="red")
+        click.secho(str(e), fg="red", err=True)
         sys.exit(1)
