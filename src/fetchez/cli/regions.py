@@ -14,7 +14,6 @@ Spatial management commands for generating, formatting, and splitting bounding b
 import sys
 import click
 import json
-import math
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import yield_parsed_regions
@@ -157,66 +156,33 @@ def region_split(region_str, size, out, prefix):
 
     # region_str = ctx.obj.get("region_str")
     try:
-        for region, feat_name in yield_parsed_regions(region_str):
-            prefix = f"{feat_name}: " if feat_name else ""
-
-            width = region.xmax - region.xmin
-            height = region.ymax - region.ymin
-
-            cols = math.ceil(width / size)
-            rows = math.ceil(height / size)
-
-            features = []
-            count = 1
-
-            for r in range(rows):
-                for c in range(cols):
-                    tile_w = region.xmin + (c * size)
-                    tile_e = min(tile_w + size, region.xmax)
-                    tile_s = region.ymin + (r * size)
-                    tile_n = min(tile_s + size, region.ymax)
-
-                    geom = {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [tile_w, tile_s],
-                                [tile_w, tile_n],
-                                [tile_e, tile_n],
-                                [tile_e, tile_s],
-                                [tile_w, tile_s],
-                            ]
-                        ],
+        features = []
+        for region, _ in yield_parsed_regions(region_str):
+            for tile in region.chunk(chunk_size=size):
+                features.append(
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "NAME": f"{prefix}_{tile.format('fn')}",
+                            "w": tile.xmin,
+                            "e": tile.xmax,
+                            "s": tile.ymin,
+                            "n": tile.ymax,
+                        },
+                        "geometry": tile.to_geojson_geometry(),
                     }
+                )
 
-                    # Format a tile name: e.g., tile_001
-                    tile_name = f"{prefix}_{count:03d}"
+        feature_collection = {"type": "FeatureCollection", "features": features}
 
-                    features.append(
-                        {
-                            "type": "Feature",
-                            "properties": {
-                                "NAME": tile_name,
-                                "w": tile_w,
-                                "e": tile_e,
-                                "s": tile_s,
-                                "n": tile_n,
-                            },
-                            "geometry": geom,
-                        }
-                    )
-                    count += 1
+        with open(out, "w") as f:
+            json.dump(feature_collection, f, indent=2)
 
-            feature_collection = {"type": "FeatureCollection", "features": features}
-
-            with open(out, "w") as f:
-                json.dump(feature_collection, f, indent=2)
-
-            click.secho(
-                f"Generated {len(features)} tiles ({cols}x{rows}) and saved to: {out}",
-                fg="green",
-            )
-            click.echo(f"Run these using: globato recipe batch my_recipe.yaml {out}")
+        click.secho(
+            f"Generated {len(features)} tiles and saved to: {out}",
+            fg="green",
+        )
+        click.echo(f"Run these using: fetchez run my_recipe.yaml {out}")
 
     except ValueError as e:
         click.secho(str(e), fg="red")
