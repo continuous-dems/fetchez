@@ -622,7 +622,8 @@ class Region:
 
                 # Check for tiny slivers
                 if (next_w - cur_w > 1e-9) and (next_s - cur_s > 1e-9):
-                    chunks.append(Region(cur_w, next_w, cur_s, next_s, srs=self.srs))
+                    chunk_region = Region(cur_w, next_w, cur_s, next_s, srs=self.srs)
+                    chunks.append(chunk_region)
 
                 cur_s = next_s
             cur_w = next_w

@@ -16,7 +16,7 @@ import click
 import json
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
-from fetchez.spatial import yield_parsed_regions
+from fetchez.spatial import yield_parsed_regions, parse_region
 
 REGION_COMMANDS = ["info", "echo", "buffer", "split", "transform", "intersect", "merge"]
 
@@ -89,6 +89,13 @@ def out_dec(f):
     return f
 
 
+def target_srs_dec(f):
+    f = click.option(
+        "--t-srs", help="Target spatial reference system (e.g., EPSG:3857)."
+    )(f)
+    return f
+
+
 def named_region(region, format, prefix, feat_name, with_name=False):
     prefix_name = f"{prefix}_{feat_name}" if (feat_name and with_name) else ""
     return prefix_name
@@ -142,6 +149,27 @@ def regions_to_geojson(regions, prefix, out=None):
     click.echo(f"Run these using: fetchez run my_recipe.yaml {out}", err=True)
 
 
+def warp_regions(regions, t_srs, default="EPSG:4326"):
+    warped_regions = []
+    for region, _feat_name in yield_parsed_regions(regions):
+        warped_regions.append(
+            region.copy().warp(
+                dst_srs=t_srs or "EPSG:4326",
+                default=default,
+            )
+        )
+    return warped_regions
+
+
+def init_regions(regions, t_srs=None, default="EPSG:4326"):
+    if t_srs is not None:
+        parsed_regions = warp_regions(regions, t_srs, default=default)
+    else:
+        parsed_regions = parse_region(regions)
+
+    return parsed_regions
+
+
 @click.version_option(package_name="fetchez")
 @click.group(
     cls=FetchezMainGroup,
@@ -166,17 +194,20 @@ def regions_group():  # ctx, region_str):
 @format_dec
 @prefix_dec
 @with_name_dec
+@target_srs_dec
 @click.option(
     "--want-json",
     is_flag=True,
     help="Output information as json",
 )
-def region_info(region_str, format, prefix, with_name, want_json):
+def region_info(region_str, format, prefix, with_name, t_srs, want_json):
     """Parse a region and return information about it"""
 
     regions_info = {}
     try:
-        for region, feat_name in yield_parsed_regions(region_str):
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
+        for region, feat_name in yield_parsed_regions(regions):
             region_name = named_region(
                 region, format, prefix, feat_name, with_name=with_name
             )
@@ -212,7 +243,8 @@ def region_info(region_str, format, prefix, with_name, want_json):
 @out_dec
 @prefix_dec
 @with_name_dec
-def region_echo(region_str, format, out, prefix, with_name):
+@target_srs_dec
+def region_echo(region_str, format, out, prefix, with_name, t_srs):
     """Parse a region and echo it to stdout.
 
     Useful for geocoding a location and piping it to another command.
@@ -220,10 +252,12 @@ def region_echo(region_str, format, out, prefix, with_name):
     """
 
     try:
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
         if out is not None:
-            regions_to_geojson(region_str, prefix, out=out)
+            regions_to_geojson(regions, prefix, out=out)
         else:
-            emit_regions(region_str, format, prefix, with_name=with_name)
+            emit_regions(regions, format, prefix, with_name=with_name)
 
     except ValueError as e:
         click.secho(str(e), fg="red", err=True)
@@ -236,6 +270,7 @@ def region_echo(region_str, format, out, prefix, with_name):
 @out_dec
 @prefix_dec
 @with_name_dec
+@target_srs_dec
 @click.option(
     "--pct",
     type=float,
@@ -243,15 +278,16 @@ def region_echo(region_str, format, out, prefix, with_name):
     help="Percentage to buffer the region (default: 5.0).",
 )
 # @click.pass_context
-def region_buffer(region_str, format, out, prefix, with_name, pct):
+def region_buffer(region_str, format, out, prefix, with_name, t_srs, pct):
     """Expand a bounding box by a given percentage.
 
     Example: fetchez regions --region -120/-119/34/35 buffer --pct 10
     """
 
     try:
-        regions = []
-        for region, _feat_name in yield_parsed_regions(region_str):
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
+        for region, _feat_name in yield_parsed_regions(regions):
             regions.append(region.copy().buffer(pct=pct))
 
         if out is not None:
@@ -269,21 +305,23 @@ def region_buffer(region_str, format, out, prefix, with_name, pct):
 @out_dec
 @prefix_dec
 @with_name_dec
+@target_srs_dec
 @click.option(
     "--size",
     type=float,
     required=True,
     help="Tile size in decimal degrees (e.g., 0.25 for 1/4 degree tiles).",
 )
-def region_split(region_str, format, out, prefix, with_name, size):
+def region_split(region_str, format, out, prefix, with_name, size, t_srs):
     """Split a region into a GeoJSON tileset for batch processing.
 
     Example: fetchez region split loc:"California" --size 0.5 -O cali_tiles.geojson
     """
 
     try:
-        regions = []
-        for region, _ in yield_parsed_regions(region_str):
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
+        for region, _ in yield_parsed_regions(regions):
             for tile in region.chunk(chunk_size=size):
                 regions.append(tile)
 
@@ -302,9 +340,7 @@ def region_split(region_str, format, out, prefix, with_name, size):
 @out_dec
 @prefix_dec
 @with_name_dec
-@click.option(
-    "--t-srs", required=True, help="Target spatial reference system (e.g., EPSG:3857)."
-)
+@target_srs_dec
 @click.option(
     "--s-srs",
     default="EPSG:4326",
@@ -319,14 +355,7 @@ def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
     """
 
     try:
-        regions = []
-        for region, _feat_name in yield_parsed_regions(region_str):
-            regions.append(
-                region.copy().warp(
-                    dst_srs=t_srs,
-                    default=s_srs if s_srs is not None else "EPSG:4326",
-                )
-            )
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         if out is not None:
             regions_to_geojson(regions, prefix, out=out)
@@ -343,19 +372,12 @@ def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
 @out_dec
 @prefix_dec
 @with_name_dec
-@click.option("--t-srs", help="Target spatial reference system (e.g., EPSG:3857).")
+@target_srs_dec
 def region_intersect(region_str, format, out, prefix, with_name, t_srs):
     """Return the region of intersection between given regions."""
 
     try:
-        regions = []
-        for region, _feat_name in yield_parsed_regions(region_str):
-            regions.append(
-                region.copy().warp(
-                    dst_srs=t_srs or "EPSG:4326",
-                    default="EPSG:4326",
-                )
-            )
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         intersection_region = regions[0].copy()
         for region in regions[1:]:
@@ -380,19 +402,12 @@ def region_intersect(region_str, format, out, prefix, with_name, t_srs):
 @out_dec
 @prefix_dec
 @with_name_dec
-@click.option("--t-srs", help="Target spatial reference system (e.g., EPSG:3857).")
+@target_srs_dec
 def region_merge(region_str, format, out, prefix, with_name, t_srs):
     """Return the merged region of the given regions."""
 
     try:
-        regions = []
-        for region, _feat_name in yield_parsed_regions(region_str):
-            regions.append(
-                region.copy().warp(
-                    dst_srs=t_srs or "EPSG:4326",
-                    default="EPSG:4326",
-                )
-            )
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         merged_region = regions[0].copy()
         for region in regions[1:]:
@@ -406,6 +421,29 @@ def region_merge(region_str, format, out, prefix, with_name, t_srs):
                 regions_to_geojson([merged_region], prefix, out=out)
             else:
                 emit_regions([merged_region], format, prefix, with_name=with_name)
+
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@regions_group.command("center", cls=FetchezMainCommand)
+@region_dec
+@format_dec
+@out_dec
+@prefix_dec
+@with_name_dec
+@target_srs_dec
+def region_center(region_str, format, out, prefix, with_name, t_srs):
+    """Return the merged region of the given regions."""
+
+    try:
+        regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
+
+        for region in regions:
+            region_name = named_region(
+                region, format, prefix, region.format("fn"), with_name=with_name
+            )
+            click.echo(f"{f'{region_name}: ' if with_name else ''}{region.center()}")
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
