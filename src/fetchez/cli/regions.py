@@ -18,7 +18,7 @@ import json
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import yield_parsed_regions
 
-REGION_COMMANDS = ["echo", "buffer", "split", "transform"]
+REGION_COMMANDS = ["info", "echo", "buffer", "split", "transform"]
 
 
 def region_dec(f):
