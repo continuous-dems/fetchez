@@ -6,6 +6,7 @@ Every archive, including the malicious ones, is built with zipfile, tarfile
 and gzip inside pytest's ``tmp_path``. Nothing touches the network.
 """
 
+import errno
 import gzip
 import io
 import logging
@@ -14,6 +15,7 @@ import stat
 import tarfile
 import warnings
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -76,6 +78,24 @@ def _fs_folds_case(directory: Path) -> bool:
         return (directory / "CASE-PROBE").exists()
     finally:
         probe.unlink()
+
+
+def _deny_staging_create(
+    monkeypatch: pytest.MonkeyPatch, when: Callable[[Path], bool]
+) -> None:
+    """Make Path.open(mode="xb") raise PermissionError for paths matching when.
+
+    Windows raises PermissionError (EACCES), not FileExistsError, when a file
+    is created over an existing directory.
+    """
+    original = Path.open
+
+    def open_or_deny(self, mode="r", *args, **kwargs):
+        if mode == "xb" and when(self):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return original(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_or_deny)
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +245,10 @@ def test_publish_refuses_directory_swapped_for_symlink(tmp_path, monkeypatch):
     (outdir / "sub").mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
+    # Created before extracting, so the test is skipped up front where
+    # symlinks are not available.
+    link = tmp_path / "link"
+    _symlink(link, outside)
 
     original = archives._copy_limited
 
@@ -233,7 +257,7 @@ def test_publish_refuses_directory_swapped_for_symlink(tmp_path, monkeypatch):
         # symlink between the path check and publication.
         total = original(*args, **kwargs)
         (outdir / "sub").rename(tmp_path / "moved-sub")
-        (outdir / "sub").symlink_to(outside)
+        link.rename(outdir / "sub")
         return total
 
     monkeypatch.setattr(archives, "_copy_limited", copy_then_swap)
@@ -278,6 +302,34 @@ def test_file_and_directory_with_same_name_are_rejected(tmp_path, kind, order):
     outdir = _outdir(tmp_path)
 
     with pytest.raises(utils.UnsafeArchiveError, match="collides"):
+        utils.p_f_extract(archive, outdir)
+
+    assert _published(outdir) == []
+
+
+@pytest.mark.parametrize("kind", ARCHIVE_KINDS)
+def test_permission_error_for_file_over_directory_is_a_collision(
+    tmp_path, monkeypatch, kind
+):
+    # Fail the way Windows does, so every platform covers this case.
+    archive = _archive(tmp_path, kind, [("f/g", b"x"), ("f", b"x")])
+    outdir = _outdir(tmp_path)
+    _deny_staging_create(monkeypatch, Path.is_dir)
+
+    with pytest.raises(utils.UnsafeArchiveError, match="collides"):
+        utils.p_f_extract(archive, outdir)
+
+    assert _published(outdir) == []
+
+
+@pytest.mark.parametrize("kind", ARCHIVE_KINDS)
+def test_other_permission_errors_are_not_collisions(tmp_path, monkeypatch, kind):
+    # Nothing is at the staging path, so this is a real permission error.
+    archive = _archive(tmp_path, kind, [("a.txt", b"x")])
+    outdir = _outdir(tmp_path)
+    _deny_staging_create(monkeypatch, lambda path: True)
+
+    with pytest.raises(PermissionError):
         utils.p_f_extract(archive, outdir)
 
     assert _published(outdir) == []
