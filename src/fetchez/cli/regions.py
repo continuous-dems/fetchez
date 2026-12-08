@@ -144,22 +144,33 @@ def emit_regions(regions, format, prefix, with_name=False, out=None):
                 idx += 1
 
 
+def region_feature(region, name):
+    """Construct a GeoJSON feature from a region."""
+
+    geographic = region.copy().warp(
+        dst_srs="EPSG:4326",
+        default="EPSG:4326",
+    )
+
+    return {
+        "type": "Feature",
+        "properties": {
+            "NAME": name,
+            "w": region.w,
+            "e": region.e,
+            "s": region.s,
+            "n": region.n,
+            "crs": region.get_crs().to_string(),
+            "region": region.to_string(include_crs=True),
+        },
+        "geometry": geographic.to_geojson_geometry(),
+    }
+
+
 def regions_to_geojson(regions, prefix, out=None):
     features = []
     for region, feat_name in yield_parsed_regions(regions):
-        features.append(
-            {
-                "type": "Feature",
-                "properties": {
-                    "NAME": f"{prefix}_{feat_name}",
-                    "w": region.xmin,
-                    "e": region.xmax,
-                    "s": region.ymin,
-                    "n": region.ymax,
-                },
-                "geometry": region.to_geojson_geometry(),
-            }
-        )
+        features.append(region_feature(region, f"{prefix}_{feat_name}"))
 
     feature_collection = {"type": "FeatureCollection", "features": features}
 
@@ -182,12 +193,19 @@ def init_regions(
     t_srs=None,
     default="EPSG:4326",
 ):
-    """Parse and optionally reproject input regions."""
+    """Parse, validate and optionally reproject regions."""
 
-    regions = [
-        x if x != "-" else click.get_text_stream("stdin").readlines() for x in regions
-    ]
-    parsed = parse_region(regions)
+    inputs = []
+
+    for value in regions:
+        if value == "-":
+            inputs.extend(
+                line.strip() for line in click.get_text_stream("stdin") if line.strip()
+            )
+        else:
+            inputs.append(value)
+
+    parsed = parse_region(inputs)
 
     if not parsed:
         raise ValueError("No regions found in input")
@@ -196,17 +214,13 @@ def init_regions(
         if region is None or not region.valid_p():
             raise ValueError(f"Invalid region: {region}")
 
-        # Validate the CRS even when not transforming.
-        region.get_crs(default=default)
+        crs = region.get_crs(default=default)
 
-    if t_srs is not None:
-        parsed = [
-            region.copy().warp(
-                dst_srs=t_srs,
-                default=default,
-            )
-            for region in parsed
-        ]
+        if region.srs is None:
+            region.srs = crs.to_string()
+
+        if t_srs is not None:
+            region.warp(dst_srs=t_srs)
 
     return parsed
 

@@ -616,7 +616,10 @@ class Region:
         return ((self.xmin + self.xmax) / 2.0, (self.ymin + self.ymax) / 2.0)
 
     def chunk(
-        self, chunk_size: float = 1.0, snap=False, snap_to_nearest=False
+        self,
+        chunk_size: float = 1.0,
+        snap=False,
+        snap_to_nearest=False,
     ) -> List["Region"]:
         """Split into smaller sub-regions."""
 
@@ -625,6 +628,14 @@ class Region:
 
         if not math.isfinite(chunk_size) or chunk_size <= 0:
             raise ValueError("chunk_size must be positive and finite")
+
+        if snap or snap_to_nearest:
+            aligned = self.copy().align(
+                step=chunk_size,
+                to_nearest=snap_to_nearest,
+            )
+
+            return aligned.chunk(chunk_size=chunk_size)
 
         chunks = []
         cur_w = self.xmin
@@ -642,9 +653,6 @@ class Region:
                 # Check for tiny slivers
                 if (next_w - cur_w > 1e-9) and (next_s - cur_s > 1e-9):
                     chunk_region = Region(cur_w, next_w, cur_s, next_s, srs=self.srs)
-                    if snap:
-                        chunk_region.align(step=chunk_size, to_nearest=snap_to_nearest)
-
                     chunks.append(chunk_region)
 
                 cur_s = next_s
