@@ -580,13 +580,10 @@ def region_snap(
 ):
     """Snap the region to the given step.
 
-    \b
-    e.g.
-    snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25 --to-nearest
-    -R-80.25/-80.0/25.75/26.0
+    Examples::
 
-    snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25
-    -R-80.5/-80.0/25.5/26.0
+    fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25 --to-nearest
+    fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25
     """
 
     try:
