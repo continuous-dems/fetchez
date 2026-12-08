@@ -765,7 +765,7 @@ class ReaderRegistry(PluginRegistry):
     user_folder = "streams/readers"
 
     @classmethod
-    def get_reader(cls, src, term: str, region=None, **kwargs):
+    def get_reader(cls, src, term: str, region=None, src_srs=None, **kwargs):
         ProfileRegistry.load_all()
         if term:
             profile = ProfileRegistry.get_yaml(term)
@@ -775,20 +775,27 @@ class ReaderRegistry(PluginRegistry):
                 reader_name = profile_reader.get("name", "")
                 reader = cls.get_class(reader_name)
                 if reader:
-                    profile_args = profile_reader.get("args", {})
-                    return reader(src, region=region, **{**profile_args, **kwargs})
+                    profile_args = dict(profile_reader.get("args") or {})
+                    profile_src_srs = profile_args.pop("src_srs", None)
+
+                    return reader(
+                        src,
+                        region=region,
+                        src_srs=src_srs or profile_src_srs,
+                        **{**profile_args, **kwargs},
+                    )
             else:
                 logger.debug(f"No reader profile found, checking `{term}` data-type")
                 reader = cls.get_reader_for_dtype(term)
                 if reader:
                     logger.debug(f"Found `{reader.name}` for data-type: `{term}`")
-                    return reader(src, region=region, **kwargs)
+                    return reader(src, region=region, src_srs=src_srs, **kwargs)
 
         _ext = src.split(".")[-1]
         logger.debug(f"No reader dtype found, checking `{_ext}` in extensions")
         reader = cls.get_reader_for_ext(_ext)
         if reader:
-            return reader(src, region=region, **kwargs)
+            return reader(src, region=region, src_srs=src_srs, **kwargs)
 
         return None
 
@@ -818,13 +825,17 @@ class ReaderRegistry(PluginRegistry):
         return None
 
     @classmethod
-    def get_reader_from_entry(cls, entry, region=None, **kwargs):
+    def get_reader_from_entry(cls, entry, region=None, src_srs=None, **kwargs):
         """Resolve and initialize a reader from a Fetchez entry.
 
         Resolution priority:
           1. Explicit entry profile (registered name or inline dict).
           2. Default profile associated with entry data_type.
           3. Legacy reader dtype/extension resolution.
+
+        Override the source coordinate reference system.
+        Takes precedence over entry metadata, profile defaults,
+        and native dataset CRS information.
 
         Explicit profiles are authoritative: invalid profiles or missing
         readers do not silently fall back to a different reader.
@@ -845,6 +856,7 @@ class ReaderRegistry(PluginRegistry):
         # -------------------------------------------------------------
         # Resolve an explicitly selected profile.
         # -------------------------------------------------------------
+
         if profile_ref is not None:
             profile = ProfileRegistry.resolve(profile_ref)
 
@@ -858,6 +870,7 @@ class ReaderRegistry(PluginRegistry):
         # -------------------------------------------------------------
         # Resolve the data type's default profile.
         # -------------------------------------------------------------
+
         elif data_type:
             profile = DataTypeRegistry.get_default_profile(data_type)
 
@@ -865,8 +878,18 @@ class ReaderRegistry(PluginRegistry):
             profile = None
 
         # -------------------------------------------------------------
+        # Determine the srs to pass to the reader.
+        #
+        # Access in the order of:
+        # "from-this-function -> from-entry -> from-profile-args
+        # -------------------------------------------------------------
+
+        effective_src_srs = src_srs or entry.get("src_srs")
+
+        # -------------------------------------------------------------
         # Instantiate a reader from the resolved profile.
         # -------------------------------------------------------------
+
         if profile is not None:
             reader_def = profile.get("reader", {})
             reader_name = reader_def.get("name")
@@ -887,7 +910,8 @@ class ReaderRegistry(PluginRegistry):
                 )
                 return None
 
-            reader_args = profile.get("reader", {}).get("args") or {}
+            reader_args = dict(reader_def.get("args") or {})
+            profile_src_srs = reader_args.pop("src_srs", None)
 
             logger.debug(
                 "Initializing reader '%s' for %s.",
@@ -898,6 +922,7 @@ class ReaderRegistry(PluginRegistry):
             return reader_cls(
                 src,
                 region=region,
+                src_srs=effective_src_srs or profile_src_srs,
                 **{**reader_args, **kwargs},
             )
 
@@ -908,6 +933,7 @@ class ReaderRegistry(PluginRegistry):
             src,
             data_type,
             region=region,
+            src_srs=effective_src_srs,
             **kwargs,
         )
 

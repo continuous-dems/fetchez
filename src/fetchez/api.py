@@ -393,6 +393,10 @@ def run_recipe(
     schemas: Optional[List[str]] = None,
     ignore_failures: bool = False,
     discover_only: bool | None = None,
+    *,
+    refresh: bool = False,
+    overwrite: bool | None = None,
+    resume: bool | None = None,
 ) -> bool:
     """Execute a YAML recipe.
 
@@ -437,6 +441,9 @@ def run_recipe(
             for r in Recipe(base_config).run(
                 ignore_failures=ignore_failures,
                 discover_only=discover_only,
+                refresh=refresh,
+                overwrite=overwrite,
+                resume=resume,
             )
         ]
         return True
@@ -498,10 +505,13 @@ class Pipeline:
         ignore_failures=False,
         refresh=False,
         discover_only=None,
+        *,
+        overwrite=None,
+        resume=None,
     ):
         """Execute the configured pipeline through the Recipe engine."""
 
-        self.config["execution"] = {"threads": threads}
+        self.config.setdefault("execution", {})["threads"] = threads
 
         return [
             r
@@ -510,6 +520,8 @@ class Pipeline:
                 refresh=refresh,
                 ignore_failures=ignore_failures,
                 discover_only=discover_only,
+                overwrite=overwrite,
+                resume=resume,
             )
         ]
 
@@ -518,6 +530,9 @@ def read(
     sources: str | dict | list,
     region=None,
     shared_cache=None,
+    *,
+    refresh=False,
+    overwrite=None,
 ) -> BaseStream:
     """Create a lazy, composable Fetchez data stream.
 
@@ -623,5 +638,7 @@ def read(
         region=parsed_region,
         name="api_stream",
         shared_cache=cache_path,
+        refresh=refresh,
+        overwrite=overwrite,
     )
     return BaseStream(recipe=recipe, context=context, region=parsed_region)

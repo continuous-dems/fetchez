@@ -6,9 +6,89 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- Expanded the `fetchez region` CLI with `info`, `intersect`, `merge`, and `snap` commands for inspecting and manipulating spatial regions.
+- Support for multiple region inputs and reading region definitions from stdin, enabling composable command-line workflows.
+- Shared source and target CRS options across region commands, with support for geographic and projected processing regions.
+- CRS-aware tile sizes and snapping increments using Fetchez increment syntax.
+- Grid-aligned tileset generation with outward and nearest-boundary snapping options.
+- Additional region output formats, including CRS-preserving region strings, JSON, CSV, and ArcGIS envelopes.
+- GeoJSON file output across region-producing commands, including native region bounds and CRS metadata.
+- Shared horizontal CRS normalization and CRS-aware region equality and intersection operations.
+- Expanded CRS-aware region construction and serialization.
+- Regression tests for spatial contracts, projected regions, compound CRSs, and increment conversion edge cases.
+- Added the `FetchModule.cache_discovery` class attribute, allowing modules to opt out of persistent discovery caching when discovery is deterministic or caching is unnecessary.
+- Added module-level `refresh` support for regenerating persistent discovery snapshots independently of acquired data.
+- Expanded `fetchez cache info` with per-module statistics, module and age filtering, and verbose inspection of individual discovery snapshots.
+- Added selective discovery cache clearing through `--module` and `--older-than`, with `--dry-run` support for previewing changes.
+- Added `fetchez cache verify` for validating serialized discovery entries and checking the local availability of referenced source artifacts without accessing remote repositories.
+- Added regression coverage for discovery refresh, failed refresh preservation, cache opt-outs, cache management, and relocated project caches.
+- Independent acquisition overwrite policy, exposed through `FetchModule`, the CLI (`--overwrite/--no-overwrite`), Python API, and recipe execution configuration.
+- Independent batch resumption policy (`resume`, `--resume/--no-resume`), allowing completed batches to be reprocessed without reacquiring source data.
+- `Region.is_geographic_envelope()` for validating conventional, nonwrapping longitude/latitude bounding boxes.
+- Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
 
-### ADDED
-- Added ibcao and ibcso modules for polar bathymetry grids.
+### Changed
+- Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
+- Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
+- Improved region information output with CRS definitions, coordinate units, dimensions, and center coordinates.
+- Improved feature naming and optional inclusion of names in command output.
+- Reuse shared `fetchez.spatial` operations for region manipulation and tileset generation.
+- `--refresh` now regenerates and atomically replaces persistent discovery snapshots rather than bypassing caching entirely. `use_cache=False` continues to disable both cache reads and writes.
+- Discovery snapshots are retained independently of their age, supporting reproducible, project-scoped workflows and long-term project archival.
+- Updated `copernicus_marine`, `earthaccess`, and `sliderule` to respect the acquisition overwrite policy and safely publish acquired artifacts using shared atomic output utilities.
+- Standardized the custom acquisition contract through documentation of `FetchModule.fetch_entry()`, including overwrite behavior, cancellation, concurrency, output validation, and failure handling.
+- Simplified custom acquisition implementations by reusing shared temporary output and spatial validation utilities.
+- Expanded the Data Availability & Persistence documentation to cover discovery snapshots, acquired data, execution policies, cache management, and reproducible project archival.
+- Clarified the separation between discovery caching (`use_cache`/`--refresh`), acquisition overwriting, and batch resumption.
+- `FetchModule.wgs_region` now consistently uses EPSG:4326, preserving the original source region and CRS.
+- Improved region validation and CRS transformation error handling, including rejection of nonfinite coordinates and preservation of region state when transformations fail.
+- Explicitly invalid source regions now raise an error rather than defaulting to global coverage.
+- Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
+
+### Fixed
+- Preserve explicit source CRS information when transforming regions.
+- Correct multi-region tileset generation and output handling.
+- Improve numerical precision when snapping region bounds to grid boundaries.
+- Prevent overlapping tiles caused by independently snapping subdivided regions.
+- Return a nonzero exit status when regions have no positive-area intersection.
+- Improve GeoJSON export by transforming region envelopes to WGS84 and validating geographic bounds.
+- Preserve region CRS metadata during parsing, batching, copying, and spatial manipulation.
+- Improve region warping and explicit source CRS fallback.
+- Correct region intersection behavior for invalid, disjoint, and boundary-only overlaps.
+- Correct longitude increment conversion across the antimeridian and validate converted grid increments.
+- Prevented failed or cancelled FTP downloads from removing or corrupting existing acquired files through destination locking, temporary output, and atomic replacement.
+- Prevented unsuccessful discovery refreshes from replacing previously valid discovery snapshots.
+- Excluded discovery refresh settings from deterministic module identity and discovery cache keys.
+- Preserved original acquisition exceptions in `FetchModule.fetch_entry()` rather than converting failures into nonzero return codes.
+- Improved acquisition session cleanup and avoided unnecessary authentication when reusing existing acquired artifacts.
+- Corrected misleading completion messages in `fetchez cache clear`.
+- `Fetch.fetch_ftp_file` now uses `atomic_output` for outputs.
+- Acquisition overwrite settings are excluded from module identity and discovery cache keys.
+- Distinct ArcGIS feature queries against the same layer no longer share the same logical dataset identity.
+
+### Breaking Changes
+
+- Direct calls to `FetchModule.fetch_entry()` now propagate acquisition exceptions instead of returning `-1` on failure, aligning the base implementation with the established pipeline acquisition contract.
+- `--refresh` now persists successful discovery results. Use `use_cache=False` for discovery operations that should neither read nor write persistent snapshots.
+- `Recipe.run(overwrite=True)` no longer controls batch resumption. Use `Recipe.run(resume=False)` to rerun completed batches. The `overwrite` argument now controls replacement of acquired source data.
+
+## [0.13.5 - 12-03-26]
+### Added
+- Added `ibcao` and `ibcso` modules for polar bathymetry grids.
+- Added `ausseabed` module and related bundles.
+
+### Changed
+- Standardized `src_srs` as a common reader argument, with consistent precedence across explicit arguments, entry metadata, reader profiles, and native CRS discovery.
+- Added a common effective CRS interface to `BaseReader`, separating native CRS discovery from supplied CRS overrides.
+- Removed automatic tracemalloc memory profiling from pipeline execution, eliminating allocation-tracing overhead during normal workflows. Memory profiling can be performed externally when needed.
+
+### Fixed
+
+- Ensure source CRS overrides are consistently propagated to readers and reflected in downstream stream metadata.
+- Preserve entry CRS information across legacy and modern reader resolution paths.
+- Prevent duplicate CRS arguments when initializing readers from profiles.
+- `stream-init` passes the entry's `src_srs` (set by a module or by `set-srs`) to stream readers again, as it did before #471. Without it, a raster with no `.prj` (e.g. `usgs_ds487`'s ASCII grids with `set-srs: EPSG:26911+5703`) had no CRS, was judged outside the region and gave no points. An explicit reader `src_srs` still wins.
 
 ## [0.13.4 - 12-02-26]
 ### Added

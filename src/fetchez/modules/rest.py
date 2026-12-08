@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Generic, declarative REST discovery module for Fetchez.
+"""
+fetchez.modules.rest
+~~~~~~~~~~~~~~~~~~~~
+
+Generic, declarative REST discovery module for Fetchez.
 
 Modes:
   response: register a GET response as a normal downloadable entry; for POST,

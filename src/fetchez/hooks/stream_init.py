@@ -46,6 +46,12 @@ class DataStream(FetchHook):
     stream_type : str, optional
         Deprecated legacy reader-selection argument.
         Does not set the resulting entry stream_type.
+    src_srs : str, optional
+        Override the source coordinate reference system.
+        Takes precedence over entry metadata, profile defaults,
+        and native dataset CRS information.
+        The effective CRS is recorded on the entry after stream
+        initialization.
     legacy_entry_kwargs : bool
         Forward arbitrary entry metadata to readers, as older versions
         of stream-init did. Disabled by default.
@@ -77,6 +83,7 @@ class DataStream(FetchHook):
             "history",
             "weight",
             "uncertainty",
+            "src_srs",
         }
     )
 
@@ -88,6 +95,7 @@ class DataStream(FetchHook):
         overwrite_data_type=False,
         replace_unknown_data_type=True,
         stream_type=None,
+        src_srs=None,
         legacy_entry_kwargs=False,
         legacy_region_mutation=False,
         **kwargs,
@@ -96,6 +104,7 @@ class DataStream(FetchHook):
 
         self.profile = profile
         self.data_type = data_type
+        self.src_srs = src_srs
 
         self.detect_data_type = detect_data_type
         self.overwrite_data_type = overwrite_data_type
@@ -192,19 +201,12 @@ class DataStream(FetchHook):
 
         return Region.from_list(region)
 
-    def _resolve_src_srs(self, entry, reader, reader_kwargs):
-        """Resolve source SRS, preserving historical fallback behavior."""
-        existing_srs = entry.get("src_srs")
+    def _resolve_src_srs(self, reader, reader_kwargs):
+        """Retrieve the effective CRS of the initialized reader."""
 
-        if existing_srs:
-            return existing_srs
+        base_srs = reader.get_srs() or "EPSG:4326"
 
-        # Compatibility default.
-        base_srs = "EPSG:4326"
-
-        if hasattr(reader, "get_srs"):
-            base_srs = reader.get_srs() or base_srs
-
+        # Compatibility with legacy vertical CRS arguments.
         vert_srs = reader_kwargs.get("vert_srs")
 
         if vert_srs and "+" not in str(base_srs):
@@ -270,6 +272,7 @@ class DataStream(FetchHook):
         reader = ReaderRegistry.get_reader_from_entry(
             resolution_entry,
             region=region,
+            src_srs=self.src_srs,
             **reader_kwargs,
         )
 
@@ -281,6 +284,7 @@ class DataStream(FetchHook):
                     src,
                     self.stream_type,
                     region=region,
+                    src_srs=self.src_srs or entry.get("src_srs"),
                     **reader_kwargs,
                 )
 
@@ -307,12 +311,21 @@ class DataStream(FetchHook):
             mod.region = region
 
         # Attach only after successful initialization.
-        entry["src_srs"] = self._resolve_src_srs(
-            entry,
+        previous_srs = entry.get("src_srs")
+        effective_srs = self._resolve_src_srs(
             reader,
             reader_kwargs,
         )
 
+        if previous_srs and previous_srs != effective_srs:
+            logger.debug(
+                "[stream-init] Source CRS for %s changed from %s to %s.",
+                src,
+                previous_srs,
+                effective_srs,
+            )
+
+        entry["src_srs"] = effective_srs
         entry["stream"] = raw_stream
         entry["stream_type"] = self._reader_stream_type(reader)
 

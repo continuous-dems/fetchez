@@ -113,7 +113,18 @@ def _claim_staging_path(
     try:
         temp_path.parent.mkdir(parents=True, exist_ok=True)
         return temp_path.open("xb")
-    except (FileExistsError, IsADirectoryError, NotADirectoryError) as exc:
+    except (
+        FileExistsError,
+        IsADirectoryError,
+        NotADirectoryError,
+        PermissionError,
+    ) as exc:
+        # Windows reports creating a file over an existing directory as
+        # PermissionError, not FileExistsError. The staging directory is new
+        # to this extraction, so a directory at temp_path was made for another
+        # member. Any other permission error is raised unchanged.
+        if isinstance(exc, PermissionError) and not temp_path.is_dir():
+            raise
         raise UnsafeArchiveError(
             f"Archive member collides with another member's output path: {member_name}"
         ) from exc

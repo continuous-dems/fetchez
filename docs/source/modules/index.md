@@ -12,6 +12,7 @@ For an introduction to modules, see [Modules and Bundles](/user_guide/modules_an
 
 http_index
 rest_api
+arcgis_features
 stac
 thredds
 tnm

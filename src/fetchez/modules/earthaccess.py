@@ -25,7 +25,6 @@ import logging
 import os
 import posixpath
 import re
-import tempfile
 from pathlib import Path
 from tqdm.auto import tqdm
 
@@ -36,6 +35,8 @@ from fetchez.core import FetchCancelled, FetchError
 from urllib.parse import unquote, urlsplit
 
 from fetchez import cli
+from fetchez.core import DEFAULT_TRIES
+from fetchez.utils import atomic_output
 from fetchez.modules import FetchModule
 
 logger = logging.getLogger(__name__)
@@ -411,89 +412,103 @@ class EarthAccess(FetchModule):
                 )
         return self
 
-    def fetch_entry(self, entry, check_size=True, retries=5, verbose=True):
+    def fetch_entry(
+        self,
+        entry,
+        check_size=True,
+        retries=DEFAULT_TRIES,
+        verbose=True,
+    ):
         """Materialize one external CMR asset using Earthdata-aware HTTP access.
 
         The entry's URL and metadata are sufficient to replay this operation
         after discovery caching. No granule object or stored credentials needed.
         """
-        try:
-            import earthaccess
-        except ImportError:
-            logger.error("Module 'earthaccess' requires: pip install earthaccess")
-            raise
 
         url = entry["url"]
         access = (
             entry.get("metadata", {}).get("earthaccess", {}).get("access", self.access)
         )
-        if access != "external" or urlsplit(url).scheme not in {"http", "https"}:
+
+        if access != "external" or urlsplit(url).scheme not in {
+            "http",
+            "https",
+        }:
             raise FetchError(
-                "earthaccess fetch_entry currently supports external HTTP(S) links only; "
+                "earthaccess fetch_entry currently supports "
+                "external HTTP(S) links only; "
                 "use access='external' for local acquisition"
             )
 
         output = Path(entry["dst_fn"])
         output.parent.mkdir(parents=True, exist_ok=True)
-        execution = self.context
 
         def check_cancelled():
-            if execution is not None and execution.cancelled:
+            if self.context is not None and self.context.cancelled:
                 raise FetchCancelled("Earthaccess acquisition cancelled")
 
         check_cancelled()
-        # The earthaccess client handles EDL cookies and authorized redirects.
-        # 'none' retains unauthenticated access for openly hosted assets.
-        # A private temp file prevents incomplete outputs being treated as cached
-        # successes. Per-path locks also protect concurrent Fetchez workers.
+
         with filelock.FileLock(f"{output}.lock", timeout=3600):
             check_cancelled()
-            if output.is_file() and (not check_size or output.stat().st_size > 0):
+
+            if (
+                not self.overwrite
+                and output.is_file()
+                and (not check_size or output.stat().st_size > 0)
+            ):
                 entry["status"] = 0
                 return 0
 
             if self.auth != "none":
+                try:
+                    import earthaccess
+                except ImportError as exc:
+                    raise ImportError(
+                        "Earthaccess requires: pip install earthaccess"
+                    ) from exc
+
                 self._authenticate(earthaccess)
                 session = earthaccess.get_requests_https_session()
             else:
                 session = requests.Session()
 
-            tmp_path = None
             try:
-                with tempfile.NamedTemporaryFile(
-                    dir=output.parent,
-                    prefix=f".{output.name}.",
-                    suffix=".part",
-                    delete=False,
-                ) as tmp:
-                    tmp_path = Path(tmp.name)
-                    with session.get(url, stream=True, timeout=(30, 120)) as response:
-                        response.raise_for_status()
+                with atomic_output(output) as temporary:
+                    with temporary.open("wb") as stream:
+                        with session.get(
+                            url,
+                            stream=True,
+                            timeout=(30, 120),
+                        ) as response:
+                            response.raise_for_status()
 
-                        total = int(response.headers.get("Content-Length", 0))
+                            total = int(response.headers.get("Content-Length", 0))
 
-                        with tqdm(
-                            total=total if total > 0 else None,
-                            desc=Path(entry["dst_fn"]).name,
-                            unit="B",
-                            unit_scale=True,
-                            unit_divisor=1024,
-                            disable=not verbose or self.silent,
-                            leave=False,
-                        ) as progress:
-                            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                                check_cancelled()
-                                if chunk:
-                                    tmp.write(chunk)
-                                    progress.update(len(chunk))
-                check_cancelled()
-                if check_size and tmp_path.stat().st_size == 0:
-                    raise FetchError(f"Empty Earthdata download: {url}")
-                tmp_path.replace(output)
-                tmp_path = None
+                            with tqdm(
+                                total=total if total > 0 else None,
+                                desc=output.name,
+                                unit="B",
+                                unit_scale=True,
+                                unit_divisor=1024,
+                                disable=not verbose or self.silent,
+                                leave=False,
+                            ) as progress:
+                                for chunk in response.iter_content(
+                                    chunk_size=1024 * 1024
+                                ):
+                                    check_cancelled()
+
+                                    if chunk:
+                                        stream.write(chunk)
+                                        progress.update(len(chunk))
+
+                    check_cancelled()
+
+                    if check_size and temporary.stat().st_size == 0:
+                        raise FetchError(f"Empty Earthdata download: {url}")
+
             finally:
-                if tmp_path is not None:
-                    tmp_path.unlink(missing_ok=True)
                 session.close()
 
         entry["status"] = 0
