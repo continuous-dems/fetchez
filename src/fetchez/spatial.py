@@ -394,13 +394,23 @@ def _count_decimals(num):
     return abs(exponent) if exponent < 0 else 0
 
 
-def _round_to_step(val, step=0.25, direction="nearest"):
+def _round_to_step(
+    val,
+    step=0.25,
+    direction="nearest",
+):
+    index = _snap_pixel_boundary(val / step)
+
     if direction == "up":
-        return round(math.ceil(val / step) * step, _count_decimals(step))
+        index = math.ceil(index)
     elif direction == "down":
-        return round(math.floor(val / step) * step, _count_decimals(step))
+        index = math.floor(index)
+    elif direction == "nearest":
+        index = round(index)
     else:
-        return round(round(val / step) * step, _count_decimals(step))
+        raise ValueError(f"Unknown alignment direction: {direction}")
+
+    return index * step
 
 
 class Region:
