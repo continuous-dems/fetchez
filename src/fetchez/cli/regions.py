@@ -302,9 +302,7 @@ def regions_group():  # ctx, region_str):
     help="Output information as json",
 )
 def region_info(region_str, prefix, with_name, s_srs, t_srs, as_json):
-    """
-    Parse a region and return information about it.
-    """
+    """Parse a region and return information about it"""
 
     try:
         regions_info = []
@@ -354,8 +352,7 @@ def region_info(region_str, prefix, with_name, s_srs, t_srs, as_json):
 @source_srs_dec
 @target_srs_dec
 def region_echo(region_str, format, out, prefix, with_name, s_srs, t_srs):
-    """
-    Parse a region and echo it to stdout.
+    """Parse a region and echo it to stdout.
 
     Useful for geocoding a location and piping it to another command.
     Example: globato region echo --region loc:"San Diego, CA" -F wkt
@@ -384,8 +381,7 @@ def region_echo(region_str, format, out, prefix, with_name, s_srs, t_srs):
 )
 # @click.pass_context
 def region_buffer(region_str, format, out, prefix, with_name, s_srs, t_srs, pct):
-    """
-    Expand a region by a given percentage.
+    """Expand a region by a given percentage.
 
     Example: fetchez regions buffer -R -120/-119/34/35 --pct 10
     """
@@ -429,8 +425,7 @@ def region_split(
     snap,
     snap_to_nearest,
 ):
-    """
-    Split a region into a GeoJSON tileset for batch processing.
+    """Split a region into a GeoJSON tileset for batch processing.
 
     Example: fetchez region split -R loc:"California" --size 0.5 -O cali_tiles.geojson
     """
@@ -462,8 +457,7 @@ def region_split(
 @source_srs_dec
 @target_srs_dec
 def region_transform(region_str, format, out, prefix, with_name, s_srs, t_srs):
-    """
-    Transform a region to a new coordinate reference system.
+    """Transform a region to a new coordinate reference system.
 
     Densifies the boundary before projecting to ensure safe encapsulation.
 
@@ -490,9 +484,7 @@ def region_transform(region_str, format, out, prefix, with_name, s_srs, t_srs):
 @source_srs_dec
 @target_srs_dec
 def region_intersect(region_str, format, out, prefix, with_name, s_srs, t_srs):
-    """
-    Return the region of intersection between given regions.
-    """
+    """Return the region of intersection between given regions."""
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
@@ -526,9 +518,7 @@ def region_intersect(region_str, format, out, prefix, with_name, s_srs, t_srs):
 @source_srs_dec
 @target_srs_dec
 def region_merge(region_str, format, out, prefix, with_name, s_srs, t_srs):
-    """
-    Return the merged region of the given regions.
-    """
+    """Return the merged region of the given regions."""
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
@@ -555,9 +545,7 @@ def region_merge(region_str, format, out, prefix, with_name, s_srs, t_srs):
 @source_srs_dec
 @target_srs_dec
 def region_center(region_str, format, out, prefix, with_name, s_srs, t_srs):
-    """
-    Return the center point of the region.
-    """
+    """Return the center point of the region."""
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
@@ -590,8 +578,7 @@ def region_center(region_str, format, out, prefix, with_name, s_srs, t_srs):
 def region_snap(
     region_str, format, out, prefix, with_name, s_srs, t_srs, step, to_nearest
 ):
-    """
-    Snap the region to the given step.
+    """Snap the region to the given step.
 
     \b
     e.g.
