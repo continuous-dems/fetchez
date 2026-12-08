@@ -585,8 +585,8 @@ def region_snap(
 
     Examples::
 
-    fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25 --to-nearest
-    fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25
+        fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25 --to-nearest
+        fetchez region snap -R-80.3185973/-80.0685973/25.6491566/25.8991566 --step .25
     """
 
     try:
