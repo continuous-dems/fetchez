@@ -896,6 +896,21 @@ class Region:
         elif style == "geojson":
             return json.dumps(self.to_geojson_geometry())
 
+        elif style == "json":
+            region_json = [
+                {
+                    "xmin": self.xmin,
+                    "xmax": self.xmax,
+                    "ymin": self.ymin,
+                    "ymax": self.ymax,
+                    "crs": self.get_crs().to_epsg(),
+                }
+            ]
+            return json.dumps(region_json)
+
+        elif style == "csv":
+            return f"{self.xmin}, {self.xmax}, {self.ymin}, {self.ymax}, {self.get_crs().to_epsg()}"
+
         elif style == "arcgis":
             return json.dumps(self.to_arcgis_envelope())
 

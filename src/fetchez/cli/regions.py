@@ -11,7 +11,6 @@ Spatial management commands for generating, formatting, and splitting bounding b
 :license: MIT, see LICENSE for more details.
 """
 
-import sys
 import click
 import json
 
@@ -105,24 +104,32 @@ def target_srs_dec(f):
     return f
 
 
-def named_region(region, format, prefix, feat_name, with_name=False):
-    prefix_name = f"{prefix}_{feat_name}" if (feat_name and with_name) else ""
-    return prefix_name
+def named_region(region, prefix, index):
+    crs = region.get_crs()
+
+    if crs.is_geographic and region.is_geographic_envelope():
+        return f"{prefix}_{region.format('fn')}_{index:03d}"
+
+    return f"{prefix}_{index:03d}"
 
 
 def emit_regions(regions, format, prefix, with_name=False, out=None):
     """Write regions in the requested output representation."""
 
-    for region, feat_name in yield_parsed_regions(regions):
-        region_name = named_region(
-            region, format, prefix, feat_name, with_name=with_name
-        )
-        region_formatted = region.format(format)
+    if out is not None:
+        regions_to_geojson(regions, prefix, out=out)
+    else:
+        idx = 0
+        for region, _ in yield_parsed_regions(regions):
+            if region.valid_p():
+                region_name = named_region(region, prefix, idx)
+                region_formatted = region.format(format)
 
-        if with_name:
-            click.echo(f"{region_name}: {region_formatted}")
-        else:
-            click.echo(region_formatted)
+                if with_name:
+                    click.echo(f"{region_name}: {region_formatted}")
+                else:
+                    click.echo(region_formatted)
+                idx += 1
 
 
 def regions_to_geojson(regions, prefix, out=None):
@@ -158,25 +165,62 @@ def regions_to_geojson(regions, prefix, out=None):
     click.echo(f"Run these using: fetchez run my_recipe.yaml {out}", err=True)
 
 
-def warp_regions(regions, t_srs, default="EPSG:4326"):
-    warped_regions = []
-    for region, _feat_name in yield_parsed_regions(regions):
-        warped_regions.append(
+def init_regions(
+    regions,
+    t_srs=None,
+    default="EPSG:4326",
+):
+    """Parse and optionally reproject input regions."""
+
+    parsed = parse_region(regions)
+
+    if not parsed:
+        raise ValueError("No regions found in input")
+
+    for region in parsed:
+        if region is None or not region.valid_p():
+            raise ValueError(f"Invalid region: {region}")
+
+        # Validate the CRS even when not transforming.
+        region.get_crs(default=default)
+
+    if t_srs is not None:
+        parsed = [
             region.copy().warp(
-                dst_srs=t_srs or "EPSG:4326",
+                dst_srs=t_srs,
                 default=default,
             )
+            for region in parsed
+        ]
+
+    return parsed
+
+
+def region_increment(region, value, *, axis="x"):
+    """Parse an increment in the region's horizontal CRS."""
+
+    crs = region.get_crs()
+
+    reference = (
+        region.copy()
+        .warp(
+            dst_srs="EPSG:4326",
+            default="EPSG:4326",
         )
-    return warped_regions
+        .center()
+    )
 
+    increment = parse_increments(
+        value,
+        crs=crs,
+        at=reference,
+        axis=axis,
+    )
 
-def init_regions(regions, t_srs=None, default="EPSG:4326"):
-    if t_srs is not None:
-        parsed_regions = warp_regions(regions, t_srs, default=default)
-    else:
-        parsed_regions = parse_region(regions)
+    if increment is None:
+        raise ValueError(f"Invalid increment: {value!r}")
 
-    return parsed_regions
+    return increment
 
 
 @click.version_option(package_name="fetchez")
@@ -216,12 +260,12 @@ def region_info(region_str, format, prefix, with_name, t_srs, as_json):
         regions_info = []
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
-        for region in regions:
+        for idx, region in enumerate(regions):
             crs = region.get_crs()
 
             regions_info.append(
                 {
-                    "name": region.format("fn"),
+                    "name": named_region(region, prefix, idx),
                     "region": region.to_string(include_crs=True),
                     "crs": crs.to_string(),
                     "epsg": crs.to_epsg(),
@@ -237,11 +281,8 @@ def region_info(region_str, format, prefix, with_name, t_srs, as_json):
             click.echo(json.dumps(regions_info, indent=2))
         else:
             for region in regions_info:
-                # click.echo(f"name: {key}")
-                if with_name:
-                    region["name"] = named_region(
-                        region, format, prefix, region.get("name"), with_name=with_name
-                    )
+                if not with_name:
+                    region.pop("name")
 
                 for k, v in region.items():
                     click.echo(f"{k}: {v}")
@@ -268,14 +309,10 @@ def region_echo(region_str, format, out, prefix, with_name, t_srs):
     try:
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
-        if out is not None:
-            regions_to_geojson(regions, prefix, out=out)
-        else:
-            emit_regions(regions, format, prefix, with_name=with_name)
+        emit_regions(regions, format, prefix, with_name=with_name, out=out)
 
-    except ValueError as e:
-        click.secho(str(e), fg="red", err=True)
-        sys.exit(1)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @regions_group.command("buffer", cls=FetchezMainCommand)
@@ -303,10 +340,7 @@ def region_buffer(region_str, format, out, prefix, with_name, t_srs, pct):
 
         buffered_regions = [region.copy().buffer(pct=pct) for region in regions]
 
-        if out is not None:
-            regions_to_geojson(buffered_regions, prefix, out=out)
-        else:
-            emit_regions(buffered_regions, format, prefix, with_name=with_name)
+        emit_regions(buffered_regions, format, prefix, with_name=with_name, out=out)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -340,22 +374,18 @@ def region_split(
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
-        chunk_size = parse_increments(size)
 
         tiles = [
             tile
             for region in regions
             for tile in region.chunk(
-                chunk_size=chunk_size,
+                chunk_size=region_increment(region, size),
                 snap=snap or snap_to_nearest,
                 snap_to_nearest=snap_to_nearest,
             )
         ]
 
-        if out is not None:
-            regions_to_geojson(tiles, prefix, out=out)
-        else:
-            emit_regions(tiles, format, prefix, with_name=with_name)
+        emit_regions(tiles, format, prefix, with_name=with_name, out=out)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -384,10 +414,7 @@ def region_transform(region_str, format, out, prefix, with_name, t_srs, s_srs):
     try:
         regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
 
-        if out is not None:
-            regions_to_geojson(regions, prefix, out=out)
-        else:
-            emit_regions(regions, format, prefix, with_name=with_name)
+        emit_regions(regions, format, prefix, with_name=with_name, out=out)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -414,13 +441,15 @@ def region_intersect(region_str, format, out, prefix, with_name, t_srs):
                 )
 
         if intersection_region is not None:
-            if out is not None:
-                regions_to_geojson([intersection_region], prefix, out=out)
-            else:
-                emit_regions([intersection_region], format, prefix, with_name=with_name)
+            emit_regions(
+                [intersection_region], format, prefix, with_name=with_name, out=out
+            )
+            return 0
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
+
+    return 0
 
 
 @regions_group.command("merge", cls=FetchezMainCommand)
@@ -444,10 +473,7 @@ def region_merge(region_str, format, out, prefix, with_name, t_srs):
                 )
 
         if merged_region is not None:
-            if out is not None:
-                regions_to_geojson([merged_region], prefix, out=out)
-            else:
-                emit_regions([merged_region], format, prefix, with_name=with_name)
+            emit_regions([merged_region], format, prefix, with_name=with_name, out=out)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -461,15 +487,13 @@ def region_merge(region_str, format, out, prefix, with_name, t_srs):
 @with_name_dec
 @target_srs_dec
 def region_center(region_str, format, out, prefix, with_name, t_srs):
-    """Return the merged region of the given regions."""
+    """Return the center point of the region."""
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
-        for region in regions:
-            region_name = named_region(
-                region, format, prefix, region.format("fn"), with_name=with_name
-            )
+        for idx, region in enumerate(regions):
+            region_name = named_region(region, prefix, idx)
             click.echo(f"{f'{region_name}: ' if with_name else ''}{region.center()}")
 
     except ValueError as exc:
@@ -509,14 +533,12 @@ def region_snap(region_str, format, out, prefix, with_name, t_srs, step, to_near
         regions = init_regions(region_str, t_srs=t_srs, default="EPSG:4326")
 
         snapped_regions = []
-        chunk_step = parse_increments(step)
         for region in regions:
-            snapped_regions.append(region.align(step=chunk_step, to_nearest=to_nearest))
+            snapped_regions.append(
+                region.align(step=region_increment(region, step), to_nearest=to_nearest)
+            )
 
-        if out is not None:
-            regions_to_geojson(snapped_regions, prefix, out=out)
-        else:
-            emit_regions(snapped_regions, format, prefix, with_name=with_name)
+        emit_regions(snapped_regions, format, prefix, with_name=with_name, out=out)
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
