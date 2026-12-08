@@ -386,14 +386,6 @@ def horizontal_crs(value) -> CRS:
 # =============================================================================
 
 
-def _count_decimals(num):
-    from decimal import Decimal
-
-    d = Decimal(str(num))
-    exponent = d.as_tuple().exponent
-    return abs(exponent) if exponent < 0 else 0
-
-
 def _round_to_step(
     val,
     step=0.25,
@@ -751,7 +743,7 @@ class Region:
         other: "Region",
         *,
         default="EPSG:4326",
-    ) -> Optional["Region"]:
+    ):
         """Return the combined region of two regions.
 
         Both regions must have equivalent horizontal CRSs.
@@ -765,7 +757,7 @@ class Region:
 
         if not src_crs.equals(other_crs, ignore_axis_order=True):
             raise ValueError(
-                "Cannot intersect regions with different CRSs: "
+                "Cannot merge regions with different CRSs: "
                 f"{src_crs.to_string()} and "
                 f"{other_crs.to_string()}"
             )
@@ -780,29 +772,33 @@ class Region:
 
         return result if result.valid_p() else None
 
-    def align(
-        self,
-        step=0.25,
-        to_nearest=False,
-    ):
+    def align(self, step=0.25, to_nearest=False):
+        """Align bounds to a zero-anchored coordinate grid in place."""
+
         if not self.valid_p():
             raise ValueError("Cannot snap invalid region")
 
-        if step <= 0:
-            raise ValueError("Cannot step to zero")
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError("step must be positive and finite")
 
-        self.xmin = _round_to_step(
-            self.xmin, step, direction="down" if not to_nearest else "nearest"
+        lower = "nearest" if to_nearest else "down"
+        upper = "nearest" if to_nearest else "up"
+
+        aligned = Region(
+            _round_to_step(self.xmin, step, lower),
+            _round_to_step(self.xmax, step, upper),
+            _round_to_step(self.ymin, step, lower),
+            _round_to_step(self.ymax, step, upper),
+            srs=self.srs,
         )
-        self.xmax = _round_to_step(
-            self.xmax, step, direction="up" if not to_nearest else "nearest"
-        )
-        self.ymin = _round_to_step(
-            self.ymin, step, direction="down" if not to_nearest else "nearest"
-        )
-        self.ymax = _round_to_step(
-            self.ymax, step, direction="up" if not to_nearest else "nearest"
-        )
+
+        if not aligned.valid_p():
+            raise ValueError("Alignment produced a region with no positive area")
+
+        self.xmin = aligned.xmin
+        self.xmax = aligned.xmax
+        self.ymin = aligned.ymin
+        self.ymax = aligned.ymax
 
         return self
 
@@ -852,6 +848,17 @@ class Region:
             result += f"@{self.get_crs().to_string()}"
 
         return result
+
+    def to_dict(self):
+        """Return structured region bounds and horizontal CRS."""
+
+        return {
+            "xmin": self.xmin,
+            "xmax": self.xmax,
+            "ymin": self.ymin,
+            "ymax": self.ymax,
+            "crs": self.get_crs().to_string(),
+        }
 
     def to_arcgis_envelope(self):
         """Return an ArcGIS REST envelope geometry."""
@@ -915,16 +922,7 @@ class Region:
             return json.dumps(self.to_geojson_geometry())
 
         elif style == "json":
-            region_json = [
-                {
-                    "xmin": self.xmin,
-                    "xmax": self.xmax,
-                    "ymin": self.ymin,
-                    "ymax": self.ymax,
-                    "crs": self.get_crs().to_epsg(),
-                }
-            ]
-            return json.dumps(region_json)
+            return json.dumps(self.to_dict())
 
         elif style == "csv":
             return f"{self.xmin}, {self.xmax}, {self.ymin}, {self.ymax}, {self.get_crs().to_epsg()}"
@@ -1497,7 +1495,7 @@ def yield_parsed_regions(region_str):
         logger.error(f"Error parsing region '{region_str}': {e}")
         raise
 
-    is_batch = len(raw_regions) > 0
+    is_batch = len(raw_regions) > 1
 
     for r in raw_regions:
         t_reg = r.copy()

@@ -14,11 +14,14 @@ Spatial management commands for generating, formatting, and splitting bounding b
 import click
 import json
 
+from pyproj import Transformer
+from pyproj.exceptions import ProjError
+
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import (
     yield_parsed_regions,
     parse_region,
-    parse_increments,
+    parse_increment,
     region_help_msg,
 )
 
@@ -131,6 +134,20 @@ def emit_regions(regions, format, prefix, with_name=False, out=None):
     if out is not None:
         regions_to_geojson(regions, prefix, out=out)
     else:
+        if format == "json":
+            records = []
+
+            for idx, region in enumerate(regions):
+                record = region.to_dict()
+
+                if with_name:
+                    record["name"] = named_region(region, prefix, idx)
+
+                records.append(record)
+
+            click.echo(json.dumps(records, indent=2))
+            return
+
         idx = 0
         for region, _ in yield_parsed_regions(regions):
             if region.valid_p():
@@ -152,6 +169,11 @@ def region_feature(region, name):
         default="EPSG:4326",
     )
 
+    if not geographic.is_geographic_envelope():
+        raise ValueError(
+            "Region cannot be represented as a valid WGS84 geographic envelope"
+        )
+
     return {
         "type": "Feature",
         "properties": {
@@ -168,9 +190,13 @@ def region_feature(region, name):
 
 
 def regions_to_geojson(regions, prefix, out=None):
-    features = []
-    for region, feat_name in yield_parsed_regions(regions):
-        features.append(region_feature(region, f"{prefix}_{feat_name}"))
+    features = [
+        region_feature(
+            region,
+            named_region(region, prefix, idx),
+        )
+        for idx, region in enumerate(regions)
+    ]
 
     feature_collection = {"type": "FeatureCollection", "features": features}
 
@@ -226,20 +252,20 @@ def init_regions(
 
 
 def region_increment(region, value, *, axis="x"):
-    """Parse an increment in the region's horizontal CRS."""
-
     crs = region.get_crs()
 
-    reference = (
-        region.copy()
-        .warp(
-            dst_srs="EPSG:4326",
-            default="EPSG:4326",
-        )
-        .center()
+    transformer = Transformer.from_crs(
+        crs,
+        "EPSG:4326",
+        always_xy=True,
     )
 
-    increment = parse_increments(
+    reference = transformer.transform(
+        *region.center(),
+        errcheck=True,
+    )
+
+    increment = parse_increment(
         value,
         crs=crs,
         at=reference,
@@ -266,7 +292,6 @@ def regions_group():  # ctx, region_str):
 
 @regions_group.command("info", cls=FetchezMainCommand)
 @region_dec
-@format_dec
 @prefix_dec
 @with_name_dec
 @source_srs_dec
@@ -276,7 +301,7 @@ def regions_group():  # ctx, region_str):
     is_flag=True,
     help="Output information as json",
 )
-def region_info(region_str, format, prefix, with_name, s_srs, t_srs, as_json):
+def region_info(region_str, prefix, with_name, s_srs, t_srs, as_json):
     """Parse a region and return information about it"""
 
     try:
@@ -290,12 +315,16 @@ def region_info(region_str, format, prefix, with_name, s_srs, t_srs, as_json):
                     "name": named_region(region, prefix, idx),
                     "region": region.to_string(include_crs=True),
                     "crs": crs.to_string(),
+                    "crs_name": crs.name,
+                    "units": crs.axis_info[0].unit_name,
                     "epsg": crs.to_epsg(),
                     "width": region.width,
                     "height": region.height,
                     "center": region.center(),
                     "valid": region.valid_p(),
                     "geographic": crs.is_geographic,
+                    "projected": crs.is_projected,
+                    "geographic_envelope": region.is_geographic_envelope(),
                 }
             )
 
@@ -307,8 +336,8 @@ def region_info(region_str, format, prefix, with_name, s_srs, t_srs, as_json):
                     region.pop("name")
 
                 for k, v in region.items():
-                    click.echo(f"{k}: {v}", err=True)
-                click.echo("------", err=True)
+                    click.echo(f"{k}: {v}")
+                click.echo("------")
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -352,9 +381,9 @@ def region_echo(region_str, format, out, prefix, with_name, s_srs, t_srs):
 )
 # @click.pass_context
 def region_buffer(region_str, format, out, prefix, with_name, s_srs, t_srs, pct):
-    """Expand a bounding box by a given percentage.
+    """Expand a region by a given percentage.
 
-    Example: fetchez regions --region -120/-119/34/35 buffer --pct 10
+    Example: fetchez regions buffer -R -120/-119/34/35 --pct 10
     """
 
     try:
@@ -442,7 +471,7 @@ def region_transform(region_str, format, out, prefix, with_name, s_srs, t_srs):
             default=s_srs or "EPSG:4326",
         )
         emit_regions(regions, format, prefix, with_name=with_name, out=out)
-    except ValueError as exc:
+    except (ValueError, ProjError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
 
 
@@ -475,7 +504,9 @@ def region_intersect(region_str, format, out, prefix, with_name, s_srs, t_srs):
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    return 0
+    if intersection_region is None:
+        click.echo("No overlapping region", err=True)
+        raise click.exceptions.Exit(1)
 
 
 @regions_group.command("merge", cls=FetchezMainCommand)
