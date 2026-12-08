@@ -44,7 +44,10 @@ def region_dec(f):
         "-R",
         "--region",
         "region_str",
-        help=region_help_msg(),
+        help=f"""\b
+Bounding box (W/E/S/N)
+{region_help_msg()}
+""",
         hidden=False,
         required=True,
         multiple=True,
