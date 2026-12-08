@@ -32,9 +32,8 @@ logger = logging.getLogger(__name__)
 
 
 def region_help_msg():
-    return """Region formats:
-
-\b
+    return """\b
+Region Formats:
   xmin/xmax/ymin/ymax      : Bounding box (default: WGS84)
   xmin/xmax/ymin/ymax@CRS  : Bounding box in an explicit CRS
   loc:"City,State"         : Geocode place name
