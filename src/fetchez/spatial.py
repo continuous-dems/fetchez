@@ -35,10 +35,10 @@ def region_help_msg():
     return """Region formats:
 
 \b
-- xmin/xmax/ymin/ymax: Bounding box (default: WGS84).
-- xmin/xmax/ymin/ymax@CRS: Bounding box in an explicit CRS.
-- loc:"City,State": Geocode place name.
-- file.geojson: Bounding box(es) of vector file.
+  xmin/xmax/ymin/ymax      : Bounding box (default: WGS84)
+  xmin/xmax/ymin/ymax@CRS  : Bounding box in an explicit CRS
+  loc:"City,State"         : Geocode place name
+  file.geojson             : Bounding box(es) of vector file
 """
 
 
