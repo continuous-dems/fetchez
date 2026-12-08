@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
 
 ### Fixed
+- Fix platform-dependent path comparison in recipe schema regression tests.
 - Preserve explicit source CRS information when transforming regions.
 - Correct multi-region tileset generation and output handling.
 - Improve numerical precision when snapping region bounds to grid boundaries.
