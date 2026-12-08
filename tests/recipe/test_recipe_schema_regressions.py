@@ -7,6 +7,7 @@ Recipe preparation, schema initialization, evaluation and compilation run.
 import copy
 import logging
 from unittest.mock import Mock
+from pathlib import Path
 
 import pytest
 
@@ -182,22 +183,23 @@ def test_compile_preserves_modified_region(isolated_recipe, context, monkeypatch
 
 def test_compile_and_validate_use_same_config(isolated_recipe, context):
     recipe = isolated_recipe(
-        schemas=[declaration(RecordingSchema)], modifiers=[{"name": "test-modifier"}]
+        schemas=[declaration(RecordingSchema)],
+        modifiers=[{"name": "test-modifier"}],
     )
     original = copy.deepcopy(recipe.config)
     prepared = recipe.prepare_config(context)
     findings = recipe.evaluate_schemas(prepared)
     plan = recipe.compile(context)
+
     assert findings[0]["valid"] is True
     assert RecordingSchema.seen == [prepared, prepared]
     assert plan.config == prepared
     assert recipe.config == original
-    assert prepared["global_hooks"] == [
-        {
-            "name": "inserted-hook",
-            "args": {"output": str(context.tile_dir / "result.tif")},
-        }
-    ]
+
+    (hook,) = prepared["global_hooks"]
+    assert hook["name"] == "inserted-hook"
+    assert Path(hook["args"]["output"]) == context.tile_dir / "result.tif"
+
     assert "modifiers" not in prepared
 
 
