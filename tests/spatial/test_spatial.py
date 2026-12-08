@@ -199,3 +199,47 @@ def test_projected_vector_native_constructor(tmp_path):
     region = Region.from_vector(str(path))
     assert region.get_crs().to_epsg() == 32611
     assert tuple(region) == (400000, 410000, 3700000, 3710000)
+
+
+def test_align_already_aligned_region():
+    region = Region(0.3, 0.6, 0.3, 0.6)
+    before = region.copy()
+
+    region.align(step=0.1)
+
+    assert tuple(region) == pytest.approx(tuple(before))
+
+
+def test_align_failure_is_atomic():
+    region = Region(0.01, 0.02, 0.01, 0.02)
+    before = region.copy()
+
+    with pytest.raises(ValueError):
+        region.align(step=0.25, to_nearest=True)
+
+    assert region.equals(before)
+
+
+def test_snapped_chunks_do_not_overlap():
+    region = Region(
+        0.1,
+        0.9,
+        0.1,
+        0.9,
+        srs="EPSG:4326",
+    )
+
+    tiles = region.chunk(0.25, snap=True)
+
+    assert len(tiles) == 16
+
+    for tile in tiles:
+        assert tile.width == pytest.approx(0.25)
+        assert tile.height == pytest.approx(0.25)
+        assert tile.srs == region.srs
+
+    for i, first in enumerate(tiles):
+        for second in tiles[i + 1 :]:
+            assert not first.intersects(second)
+
+    assert sum(tile.width * tile.height for tile in tiles) == pytest.approx(1.0)

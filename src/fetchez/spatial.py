@@ -386,6 +386,25 @@ def horizontal_crs(value) -> CRS:
 # =============================================================================
 
 
+def _round_to_step(
+    val,
+    step=0.25,
+    direction="nearest",
+):
+    index = _snap_pixel_boundary(val / step)
+
+    if direction == "up":
+        index = math.ceil(index)
+    elif direction == "down":
+        index = math.floor(index)
+    elif direction == "nearest":
+        index = round(index)
+    else:
+        raise ValueError(f"Unknown alignment direction: {direction}")
+
+    return index * step
+
+
 class Region:
     """A geospatial bounding box object.
 
@@ -598,7 +617,12 @@ class Region:
             return (None, None)
         return ((self.xmin + self.xmax) / 2.0, (self.ymin + self.ymax) / 2.0)
 
-    def chunk(self, chunk_size: float = 1.0) -> List["Region"]:
+    def chunk(
+        self,
+        chunk_size: float = 1.0,
+        snap=False,
+        snap_to_nearest=False,
+    ) -> List["Region"]:
         """Split into smaller sub-regions."""
 
         if not self.valid_p():
@@ -606,6 +630,14 @@ class Region:
 
         if not math.isfinite(chunk_size) or chunk_size <= 0:
             raise ValueError("chunk_size must be positive and finite")
+
+        if snap or snap_to_nearest:
+            aligned = self.copy().align(
+                step=chunk_size,
+                to_nearest=snap_to_nearest,
+            )
+
+            return aligned.chunk(chunk_size=chunk_size)
 
         chunks = []
         cur_w = self.xmin
@@ -622,7 +654,8 @@ class Region:
 
                 # Check for tiny slivers
                 if (next_w - cur_w > 1e-9) and (next_s - cur_s > 1e-9):
-                    chunks.append(Region(cur_w, next_w, cur_s, next_s, srs=self.srs))
+                    chunk_region = Region(cur_w, next_w, cur_s, next_s, srs=self.srs)
+                    chunks.append(chunk_region)
 
                 cur_s = next_s
             cur_w = next_w
@@ -705,6 +738,70 @@ class Region:
 
         return self.intersection(other, default=default) is not None
 
+    def merge(
+        self,
+        other: "Region",
+        *,
+        default="EPSG:4326",
+    ):
+        """Return the combined region of two regions.
+
+        Both regions must have equivalent horizontal CRSs.
+        """
+
+        if not self.valid_p() or not other.valid_p():
+            raise ValueError("Cannot merge invalid regions")
+
+        src_crs = self.get_crs(default=default)
+        other_crs = other.get_crs(default=default)
+
+        if not src_crs.equals(other_crs, ignore_axis_order=True):
+            raise ValueError(
+                "Cannot merge regions with different CRSs: "
+                f"{src_crs.to_string()} and "
+                f"{other_crs.to_string()}"
+            )
+
+        result = Region(
+            min(self.xmin, other.xmin),
+            max(self.xmax, other.xmax),
+            min(self.ymin, other.ymin),
+            max(self.ymax, other.ymax),
+            srs=src_crs.to_string(),
+        )
+
+        return result if result.valid_p() else None
+
+    def align(self, step=0.25, to_nearest=False):
+        """Align bounds to a zero-anchored coordinate grid in place."""
+
+        if not self.valid_p():
+            raise ValueError("Cannot snap invalid region")
+
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError("step must be positive and finite")
+
+        lower = "nearest" if to_nearest else "down"
+        upper = "nearest" if to_nearest else "up"
+
+        aligned = Region(
+            _round_to_step(self.xmin, step, lower),
+            _round_to_step(self.xmax, step, upper),
+            _round_to_step(self.ymin, step, lower),
+            _round_to_step(self.ymax, step, upper),
+            srs=self.srs,
+        )
+
+        if not aligned.valid_p():
+            raise ValueError("Alignment produced a region with no positive area")
+
+        self.xmin = aligned.xmin
+        self.xmax = aligned.xmax
+        self.ymin = aligned.ymin
+        self.ymax = aligned.ymax
+
+        return self
+
     # --- Export Formats ---
     def to_bbox(self):
         """Export as standard (w, s, e, n) bbox used by many GIS tools."""
@@ -751,6 +848,17 @@ class Region:
             result += f"@{self.get_crs().to_string()}"
 
         return result
+
+    def to_dict(self):
+        """Return structured region bounds and horizontal CRS."""
+
+        return {
+            "xmin": self.xmin,
+            "xmax": self.xmax,
+            "ymin": self.ymin,
+            "ymax": self.ymax,
+            "crs": self.get_crs().to_string(),
+        }
 
     def to_arcgis_envelope(self):
         """Return an ArcGIS REST envelope geometry."""
@@ -813,8 +921,17 @@ class Region:
         elif style == "geojson":
             return json.dumps(self.to_geojson_geometry())
 
+        elif style == "json":
+            return json.dumps(self.to_dict())
+
+        elif style == "csv":
+            return f"{self.xmin}, {self.xmax}, {self.ymin}, {self.ymax}, {self.get_crs().to_epsg()}"
+
         elif style == "arcgis":
             return json.dumps(self.to_arcgis_envelope())
+
+        elif style == "crs":
+            return self.to_string(include_crs=True)
 
         return str(self)
 
