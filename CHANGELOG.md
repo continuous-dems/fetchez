@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-
 ### Added
+- Expanded the `fetchez region` CLI with `info`, `intersect`, `merge`, and `snap` commands for inspecting and manipulating spatial regions.
+- Support for multiple region inputs and reading region definitions from stdin, enabling composable command-line workflows.
+- Shared source and target CRS options across region commands, with support for geographic and projected processing regions.
+- CRS-aware tile sizes and snapping increments using Fetchez increment syntax.
+- Grid-aligned tileset generation with outward and nearest-boundary snapping options.
+- Additional region output formats, including CRS-preserving region strings, JSON, CSV, and ArcGIS envelopes.
+- GeoJSON file output across region-producing commands, including native region bounds and CRS metadata.
 - Shared horizontal CRS normalization and CRS-aware region equality and intersection operations.
 - Expanded CRS-aware region construction and serialization.
 - Regression tests for spatial contracts, projected regions, compound CRSs, and increment conversion edge cases.
@@ -23,7 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
 
 ### Changed
-
+- Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
+- Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
+- Improved region information output with CRS definitions, coordinate units, dimensions, and center coordinates.
+- Improved feature naming and optional inclusion of names in command output.
+- Reuse shared `fetchez.spatial` operations for region manipulation and tileset generation.
 - `--refresh` now regenerates and atomically replaces persistent discovery snapshots rather than bypassing caching entirely. `use_cache=False` continues to disable both cache reads and writes.
 - Discovery snapshots are retained independently of their age, supporting reproducible, project-scoped workflows and long-term project archival.
 - Updated `copernicus_marine`, `earthaccess`, and `sliderule` to respect the acquisition overwrite policy and safely publish acquired artifacts using shared atomic output utilities.
@@ -37,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
 
 ### Fixed
+- Preserve explicit source CRS information when transforming regions.
+- Correct multi-region tileset generation and output handling.
+- Improve numerical precision when snapping region bounds to grid boundaries.
+- Prevent overlapping tiles caused by independently snapping subdivided regions.
+- Return a nonzero exit status when regions have no positive-area intersection.
+- Improve GeoJSON export by transforming region envelopes to WGS84 and validating geographic bounds.
 - Preserve region CRS metadata during parsing, batching, copying, and spatial manipulation.
 - Improve region warping and explicit source CRS fallback.
 - Correct region intersection behavior for invalid, disjoint, and boundary-only overlaps.
