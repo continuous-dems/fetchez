@@ -7,6 +7,7 @@ Welcome to the Fetchez User Guide. This is your starting point for learning how 
 The User Guide teaches you how to **use** Fetchez. It covers:
 
 * Installing and setting up Fetchez on your system
+* Defining spatial regions, coordinate reference systems, and resolutions
 * Finding and configuring data sources (modules and bundles)
 * Building pipelines with processing hooks and presets
 * Creating reusable, reproducible workflows with recipes
@@ -30,7 +31,11 @@ For most users, reading in order provides the clearest learning path:
 | 5 | [Streams & Readers](streams.md) | Stream and decode data for programmatic use |
 | 6 | [Recipes](recipes.md) | Save, share, and replay complete workflows |
 
-Each page builds on the previous one. If you get stuck, check the [Command Line Interface](cli_usage.md) for reference syntax or the [API Reference](../api/index.md) for Python usage.
+These pages introduce the main workflow in order. For help defining an area of interest or choosing a resolution, see [Spatial Regions and Increments](spatial.md) alongside Usage. If you get stuck, check the [Command Line Interface](cli_usage.md) for reference syntax or the [API Reference](../api/index.md) for Python usage.
+
+### Working with Regions, CRSs, or Resolutions?
+
+* **[Spatial Regions and Increments](spatial.md)** — Define areas of interest, transform and buffer regions, generate tiles, interpret resolution units, and work with the shared spatial Python API.
 
 ### Want Specific Commands or Functions?
 
@@ -43,6 +48,7 @@ Jump directly to the reference material:
 
 If you're integrating Fetchez into another project or building an extension:
 
+* **[Spatial Regions and Increments](spatial.md)** — Reuse shared spatial primitives for region handling, grid alignment, and CRS-aware increment conversion
 * **[Plugins & Extensions](plugins_and_extensions.md)** — Register local plugins or create distributable extensions
 * **[Contributor Guide](../contribute/index.md)** — Contribute upstream or develop custom modules, hooks, and readers
 
@@ -67,6 +73,7 @@ You'll see variations of this pattern as we introduce modules, hooks, and recipe
 
 installation
 usage
+spatial
 cli_usage
 modules_and_bundles
 hooks_and_presets

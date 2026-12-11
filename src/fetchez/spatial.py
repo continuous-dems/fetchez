@@ -369,9 +369,6 @@ def parse_increment_list(
     if not items:
         raise ValueError("Increment list is empty")
 
-    if not items:
-        raise ValueError("Increment list is empty")
-
     if isinstance(axis, str):
         axes = [axis] * len(items)
     else:
@@ -746,7 +743,9 @@ class Region:
             dx = self.increment(x_inc, axis="x")
             dy = self.increment(y_inc, axis="y")
 
-            # Preserve historical buffer multiplication behavior.
+            # When increments are supplied, interpret buffer values as
+            # multiples of the corresponding coordinate increments.
+            # This supports cell-based buffering of processing grids.
             x_buffer *= dx
             y_buffer *= dy
 

@@ -1,8 +1,8 @@
-# Spatial regions and increments
+# 🌐 Spatial regions and increments
 
 Fetchez provides a shared set of spatial utilities in `fetchez.spatial` for defining areas of interest, working with coordinate reference systems (CRSs), and interpreting spatial increments such as grid resolutions, tile sizes, and buffer distances.
 
-These utilities are used by Fetchez modules, hooks, and extensions, but can also be used independently in Python scripts and through the `fetchez region` command. Using the same spatial interfaces throughout a workflow helps keep region bounds, coordinate units, and grid alignment consistent.
+These utilities are used by Fetchez modules, hooks, and extensions, but can also be used independently in Python scripts and through the `fetchez regions` command. Using the same spatial interfaces throughout a workflow helps keep region bounds, coordinate units, and grid alignment consistent.
 
 ## Defining a region
 
@@ -29,10 +29,10 @@ The standard `-R` / `--region` option accepts several representations of an area
 | Vector file | `tiles.geojson` | Read bounding boxes from vector features. |
 
 ```bash
-fetchez region info -R -120/-119/34/35
-fetchez region info -R 480000/490000/3600000/3610000@EPSG:32611
-fetchez region echo -R loc:"San Diego, CA" -F crs
-fetchez region info -R tiles.geojson
+fetchez regions info -R -120/-119/34/35
+fetchez regions info -R 480000/490000/3600000/3610000@EPSG:32611
+fetchez regions echo -R loc:"San Diego, CA" -F crs
+fetchez regions info -R tiles.geojson
 ```
 
 The `@CRS` suffix describes the coordinates supplied; it does not transform them. A place-name lookup normally creates a 0.25-degree square centered on the returned location, not the administrative boundary of the place. For reproducible workflows, resolve the location once and retain the resulting explicit bounds and CRS.
@@ -41,11 +41,11 @@ Vector inputs supported by the region parser include Shapefile, GeoPackage, KML,
 
 ## Working with regions on the command line
 
-The `fetchez region` commands allow spatial preparation independently of downloading or processing datasets.
+The `fetchez regions` commands allow spatial preparation independently of downloading or processing datasets.
 
 ```bash
-fetchez region --help
-fetchez region split --help
+fetchez regions --help
+fetchez regions split --help
 ```
 
 | Command | Purpose |
@@ -62,9 +62,9 @@ fetchez region split --help
 ### Inspecting and formatting
 
 ```bash
-fetchez region info -R -120/-119/34/35 --as-json
-fetchez region echo -R -120/-119/34/35 -F bbox
-fetchez region echo -R -120/-119/34/35 -F wkt
+fetchez regions info -R -120/-119/34/35 --as-json
+fetchez regions echo -R -120/-119/34/35 -F bbox
+fetchez regions echo -R -120/-119/34/35 -F wkt
 ```
 
 Most commands support `-F` / `--format`:
@@ -87,17 +87,17 @@ Prefer `-F crs` for passing projected regions to other commands, since formats s
 Multiple `-R` options can be supplied. Use `-R -` to read one region input per nonempty line from standard input:
 
 ```bash
-fetchez region split -R -120/-119/34/35 --size 0.25d -F crs \
-  | fetchez region buffer -R - --pct 5 -F crs
+fetchez regions split -R -120/-119/34/35 --size 0.25d -F crs \
+  | fetchez regions buffer -R - --pct 5 -F crs
 ```
 
 ### Transforming regions
 
 ```bash
-fetchez region transform -R -117.3/-117.1/32.6/32.8 \
+fetchez regions transform -R -117.3/-117.1/32.6/32.8 \
   --t-srs EPSG:32611 -F crs
 
-fetchez region transform -R 480000/490000/3600000/3610000 \
+fetchez regions transform -R 480000/490000/3600000/3610000 \
   --s-srs EPSG:32611 --t-srs EPSG:4326 -F crs
 ```
 
@@ -106,23 +106,23 @@ fetchez region transform -R 480000/490000/3600000/3610000 \
 ### Buffering regions
 
 ```bash
-fetchez region buffer -R -120/-119/34/35 --pct 10
-fetchez region buffer -R -120/-119/34/35 \
+fetchez regions buffer -R -120/-119/34/35 --pct 10
+fetchez regions buffer -R -120/-119/34/35 \
   --x-buffer-value 500e --y-buffer-value 500e -F crs
 ```
 
-With percentage buffering, the same distance is added to each side, calculated from the average of the region width and height multiplied by the percentage. Explicit buffer values instead specify the distance added on each side of the corresponding axis. A single supplied axis value is reused for the other axis and converted separately.
+With percentage buffering, the same distance is added to each side, calculated from the average of the region width and height multiplied by the percentage. Explicit buffer values instead specify the distance added on each side of the corresponding axis. A single supplied axis value is reused for the other axis and converted separately. Explicit numeric zero (or a numeric string such as `"0"`) leaves that axis unchanged; zero on both axes requests no expansion. Invalid explicit distances raise an error rather than silently becoming zero. Suffixed zero values such as `0e` are not currently supported.
 
 ### Snapping and generating tiles
 
 ```bash
-fetchez region snap -R -120.13/-119.12/34.08/35.02 --step 0.25d
-fetchez region snap -R -120.13/-119.12/34.08/35.02 \
+fetchez regions snap -R -120.13/-119.12/34.08/35.02 --step 0.25d
+fetchez regions snap -R -120.13/-119.12/34.08/35.02 \
   --step 0.25d --to-nearest
 
-fetchez region split -R -120/-119/34/35 --size 0.25d \
+fetchez regions split -R -120/-119/34/35 --size 0.25d \
   --snap --prefix crm --with-name
-fetchez region split -R -120/-119/34/35 --size 0.25d \
+fetchez regions split -R -120/-119/34/35 --size 0.25d \
   --prefix crm -O crm_tiles.geojson
 ```
 
@@ -135,8 +135,8 @@ The CLI uses one scalar coordinate increment for both tile axes, so square tiles
 ### Intersecting and merging
 
 ```bash
-fetchez region intersect -R -120/-119/34/35 -R -119.5/-118.5/34.5/35.5
-fetchez region merge -R -120/-119/34/35 -R -119.5/-118.5/34.5/35.5
+fetchez regions intersect -R -120/-119/34/35 -R -119.5/-118.5/34.5/35.5
+fetchez regions merge -R -120/-119/34/35 -R -119.5/-118.5/34.5/35.5
 ```
 
 Inputs must share equivalent horizontal CRSs, or be transformed to a common CRS with `--t-srs`. Intersection requires positive-area overlap; touching edges alone do not count. The CLI exits with status 1 when there is no overlapping region. Merge returns the enclosing bounding box, not a polygon union.
@@ -144,6 +144,51 @@ Inputs must share equivalent horizontal CRSs, or be transformed to a common CRS 
 ## Spatial increments
 
 An increment is a positive distance or spacing expressed in coordinate units or with an explicit unit suffix. Fetchez uses GMT-style increment strings to provide consistent resolution and distance syntax across modules, hooks, and extensions that use its increment parsers.
+
+### Composing region commands
+
+Region commands can be chained together using standard Unix pipes. Specifying `-R -` tells Fetchez to read region definitions from standard input, allowing the output of one spatial operation to become the input of another.
+
+This is particularly useful for constructing processing extents, generating tiles, and preparing buffered regions for raster processing without intermediate files or custom scripts.
+
+#### Preparing a buffered DEM tile
+
+For example, the following pipeline resolves a place name, snaps its surrounding region to the nearest quarter-degree tile boundaries, and adds a six-cell buffer at a resolution of one-ninth arc-second:
+
+```bash
+fetchez regionss snap -R "seattle" --step 0.25d --to-nearest \
+  | fetchez regionss buffer -R - \
+      --y-buffer-value 6 \
+      --x-increment "(1/9)s"
+```
+
+Example output:
+
+```text
+-R-122.50018518518519/-122.24981481481481/47.49981481481481/47.75018518518519
+```
+
+This workflow follows the tile and buffer conventions used when generating one-ninth arc-second CUDEM coastal elevation models.
+
+The pipeline performs three operations:
+
+1. Resolves the place name to a geographic region.
+2. Snaps the region to the nearest quarter-degree grid boundaries.
+3. Expands the resulting region by six resolution increments on each side.
+
+When an increment is supplied to the buffer command, the buffer value acts as a multiplier of that increment. If only one axis value or increment is supplied, it is reused for the other axis.
+
+The resulting buffer distance on each side is:
+
+```text
+6 × (1 / 9) × (1 / 3600) = 0.000185185185... degrees
+```
+
+The unbuffered quarter-degree tile contains 8,100 × 8,100 cells at this resolution. Adding six cells to each side produces a processing grid of 8,112 × 8,112 cells.
+
+The resulting region can be passed directly to another fetchez regions command or used as the processing extent of a subsequent workflow. For reproducible processing, retain the resolved bounds rather than repeatedly geocoding the place name.
+
+When chaining operations involving projected regions, use `-F crs` to preserve the CRS between commands.
 
 ### Supported units
 
@@ -204,7 +249,7 @@ levels = parse_increment_list("1s/3s/9s")
 | `parse_increment_pair(value, crs="EPSG:4326", *, at=None)` | `(x_increment, y_increment)`; a single input is parsed separately for each axis. |
 | `parse_increment_list(value, crs="EPSG:4326", *, at=None, axis="x")` | List of increments; `axis` may also be a sequence matching the inputs. |
 
-Pairs and lists accept Python lists and tuples as well as strings. They raise `ValueError` for malformed lists or invalid values. Scalar parsing can also raise for invalid CRS, reference location, axis, or conversion. Zero, negative, nonfinite increments and unparenthesized fractional expressions are not valid scalar increments. `parse_increments` is a compatibility alias for `parse_increment`, not the list parser.
+Pairs and lists accept slash-separated strings, numeric scalars (including `fractions.Fraction`), and Python sequences such as lists, tuples, and ranges. They do not modify the supplied sequence. They raise `ValueError` for malformed lists or invalid values. Scalar parsing can also raise for invalid CRS, reference location, axis, or conversion. Zero, negative, nonfinite increments and unparenthesized fractional expressions are not valid scalar increments. `parse_increments` is a compatibility alias for `parse_increment`, not the list parser.
 
 ### CRS-aware conversion
 
@@ -217,7 +262,7 @@ All parsers return positive increments in the horizontal coordinate units of the
 | Angular | Projected | Estimate axis displacement by projecting a geographic offset at a reference location. |
 | Linear | Geographic | Estimate angular displacement using a geodesic at a reference location. |
 
-For conversions between angular and linear units, supply a representative location as `at=(longitude, latitude)` in degrees. Angular-to-projected conversion requires this location; linear-to-geographic conversion defaults to `(0, 0)` when omitted.
+For conversions between angular and linear units, supply a representative location as `at=(longitude, latitude)` in WGS 84 degrees. A two-element coordinate sequence or a place reference such as `at="loc:San Diego, CA"` (also `place:`) is accepted. Angular-to-projected conversion requires this location; linear-to-geographic conversion defaults to `(0, 0)` when omitted. Reference coordinates must be finite, with latitude between -90 and 90 degrees. An unresolved place reference raises `ValueError`. Prefer explicit coordinates for reproducible workflows.
 
 ```python
 # Approximately 100 meters along each axis near San Diego.
@@ -233,17 +278,31 @@ dx, dy = parse_increment_pair(
 
 The X and Y results may differ even for a single input distance. These conversions are local estimates, not a guarantee of constant ground spacing across a region. Linear-to-projected conversion is a coordinate-unit conversion, not a correction for projection scale distortion.
 
-The reference location must not be a projected X/Y pair. For a projected region, transform its center to geographic coordinates first:
+### Region-aware increments
+
+When a `Region` is already available, prefer its increment methods over the standalone parsers. They resolve the region's horizontal CRS and use its center transformed to WGS 84 longitude/latitude as the reference location automatically.
 
 ```python
-from pyproj import Transformer
-from fetchez.spatial import Region, parse_increment_pair
+from fetchez.spatial import Region
 
 region = Region(480000, 490000, 3600000, 3610000, srs=32611)
-to_lonlat = Transformer.from_crs(region.get_crs(), 4326, always_xy=True)
-reference = to_lonlat.transform(*region.center(), errcheck=True)
-dx, dy = parse_increment_pair("1s", crs=region.get_crs(), at=reference)
+
+reference = region.geographic_center()    # WGS 84 longitude, latitude
+distance = region.increment("500e")       # 500.0 in native meter units
+dx, dy = region.increment_pair("1s")      # projected X/Y spacing
+levels = region.increment_list("1s/3s/9s", axis="x")
+dx, dy = region.increment_list("1s/1s", axis=("x", "y"))
 ```
+
+| Method | Returns |
+| --- | --- |
+| `increment(value, *, axis="x")` | One positive float in native horizontal coordinate units. |
+| `increment_pair(value)` | Two positive floats for X and Y; a single input is converted separately for each axis. |
+| `increment_list(value, *, axis="x")` | A list of positive floats; an axis sequence may specify the axis for each item. |
+
+Unlike standalone `parse_increment()`, the Region scalar method raises `ValueError` for an invalid increment rather than returning `None`. Pair and list methods also raise for invalid specifications. Invalid regions are rejected, while regions with zero width or height may still be used if their center is valid. CRS resolution or coordinate transformation failures can also raise errors.
+
+These methods do not modify the region or its CRS. For standalone parsing, remember that `at` must contain geographic longitude/latitude, never native projected X/Y coordinates.
 
 ## The Region Python API
 
@@ -258,12 +317,13 @@ region = Region.from_list([-120, -119, 34, 35], srs=4326)
 
 west, east, south, north = region
 print(region.width, region.height)  # 1.0, 1.0 (degrees)
-print(region.center())              # (-119.5, 34.5)
+print(region.center())              # (-119.5, 34.5), native coordinates
+print(region.geographic_center())   # (-119.5, 34.5), WGS 84
 print(region.get_crs())              # horizontal pyproj.CRS
 print(region.valid_p())             # True
 ```
 
-`Region` exposes `xmin`, `xmax`, `ymin`, `ymax`, and the shorthand properties `w`, `e`, `s`, `n`. Width, height, and center are expressed in native coordinates, not meters or necessarily longitude/latitude.
+`Region` exposes `xmin`, `xmax`, `ymin`, `ymax`, and the shorthand properties `w`, `e`, `s`, `n`. Width, height, and `center()` are expressed in native coordinates, not meters or necessarily longitude/latitude. `geographic_center()` returns the native center transformed to WGS 84 longitude/latitude, not the center of a transformed bounding envelope. For an invalid region, `center()` returns `(None, None)` and `geographic_center()` raises `ValueError`.
 
 Use `parse_region()` for user-supplied input that may contain multiple regions. It returns a list rather than a single object, and unresolvable inputs may produce missing or invalid items that should be checked before use.
 
@@ -328,8 +388,9 @@ For routine CRS transformations prefer `warp()` over the older `transform()` and
 region = Region(-120, -119, 34, 35, srs=4326)
 buffered = region.copy().buffer(pct=10)
 buffered_m = region.copy().buffer(x_bv="500e", y_bv="500e")
-aligned = region.copy().align(step=0.25)
-tiles = region.chunk(chunk_size=0.25, snap=True)
+buffered_y = region.copy().buffer(x_bv=0, y_bv="500e")
+aligned = region.copy().align(step=region.increment("0.25d"))
+tiles = region.chunk(chunk_size=region.increment("0.25d"), snap=True)
 
 other = Region(-119.5, -118.5, 34.5, 35.5, srs=4326)
 overlap = region.intersection(other)
@@ -338,17 +399,17 @@ combined = region.merge(other)
 
 `buffer()`, `align()`, and `warp()` modify the object in place and return it. Use `copy()` to preserve the original region. `chunk()`, `intersection()`, and `merge()` return new regions (or `None` for no intersection) without modifying the input.
 
-`align()` and `chunk()` accept numeric values in native CRS units. Convert increment strings with the increment parsers first. Buffering accepts explicit increment strings; percentage buffering uses coordinate distances, not geodesic polygon buffers.
+`align()` and `chunk()` accept numeric values in native CRS units. Convert increment strings with `Region.increment()` first. Buffering accepts explicit increment strings and automatically uses the region's geographic center for CRS-aware conversion. Numeric zero is allowed for buffer distances, but not for grid increments. Percentage buffering uses coordinate distances, not geodesic polygon buffers. The optional `x_inc` and `y_inc` buffer arguments retain historical multiplication behavior; for ordinary distance buffering, omit them.
 
 ### Grid geometry and raster windows
 
 A region and a resolution can define a regular north-up raster grid without opening a raster file:
 
 ```python
-from fetchez.spatial import Region, parse_increment_pair
+from fetchez.spatial import Region
 
 region = Region(-120, -119, 34, 35, srs=4326)
-dx, dy = parse_increment_pair("1s", crs=region.get_crs())
+dx, dy = region.increment_pair("1s")
 nx, ny, gt = region.geo_transform(dx, dy, node="grid")
 # nx = 3600, ny = 3600
 # gt = (west, dx, 0, north, 0, -dy)
@@ -398,8 +459,9 @@ Geometry exports use the current coordinates. Transform to WGS 84 explicitly whe
 Unlike a rectangular `Region`, an entry footprint may contain a polygon, multipolygon, line, or another geometry. Fetchez provides `normalize_geometry()` to convert supported representations to Shapely: Region objects, Shapely geometries, GeoJSON geometries and features, Esri REST geometries, WKT strings, WKB bytes, and objects exposing `__geo_interface__`.
 
 ```python
-from fetchez.spatial import entry_geometry, normalize_geometry
+from fetchez.spatial import Region, entry_geometry, normalize_geometry
 
+region = Region(-120, -119, 34, 35, srs=4326)
 geometry = normalize_geometry(
     "POLYGON ((-120 34, -119 34, -119 35, -120 35, -120 34))",
     src_crs=4326,
@@ -419,7 +481,7 @@ Supply the source CRS when reprojection is requested and it cannot be discovered
 
 - Use `Region` as the common representation of rectangular processing extents rather than introducing another bounding-box class.
 - Retain CRS metadata when passing regions between components, and use explicit source and target CRSs for transformations.
-- Use the increment parsers rather than implementing independent resolution or unit conversion logic.
+- Use `Region.increment()`, `increment_pair()`, and `increment_list()` when a region is available, or the standalone increment parsers otherwise, rather than implementing independent resolution or unit conversion logic.
 - Distinguish a rectangular envelope from a polygon footprint, and a grid definition from a raster window.
 - Keep grid dimensions, resolution, registration, and alignment consistent between producers and consumers.
 - Use explicit bounds and CRS in reproducible recipes rather than relying on repeated geocoding.
