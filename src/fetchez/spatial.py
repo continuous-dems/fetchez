@@ -813,10 +813,17 @@ class Region:
         """Export as [w, e, s, n] list."""
         return [self.xmin, self.xmax, self.ymin, self.ymax]
 
-    def to_shapely(self):
+    def to_shapely(self, *, density=None):
         if not self.valid_p():
             raise ValueError(f"Cannot export invalid region geometry: {self}")
-        return box(self.xmin, self.ymin, self.xmax, self.ymax)
+
+        if density is not None:
+            from shapely.geometry import Polygon
+
+            xs, ys = self.densify_edges(density)
+            return Polygon(zip(xs, ys, strict=True))
+
+        return box(*self.to_bbox())
 
     def to_wkt(self):
         return self.to_shapely().wkt
