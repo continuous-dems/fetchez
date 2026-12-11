@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
 
 ### Changed
+- Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
 - Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
 - Improved region information output with CRS definitions, coordinate units, dimensions, and center coordinates.
 - Improved feature naming and optional inclusion of names in command output.
