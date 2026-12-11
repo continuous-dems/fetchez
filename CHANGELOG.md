@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Extended `Region.buffer()` to accept 'parsed' increment strings, such as `2m`, etc.
+
 - Updated `regions buffer` cli to align with current `Region.buffer()` options.
 - Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
 - Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.

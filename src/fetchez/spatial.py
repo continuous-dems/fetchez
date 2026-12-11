@@ -580,6 +580,12 @@ class Region:
         if not self.valid_p(check_xy=False):
             return self
 
+        x_bv = x_bv or y_bv
+        y_bv = y_bv or x_bv
+
+        x_inc = x_inc or y_inc
+        y_inc = y_inc or x_inc
+
         if x_bv is None and y_bv is None:
             x_span = float(self.xmax - self.xmin)
             y_span = float(self.ymax - self.ymin)
@@ -605,19 +611,16 @@ class Region:
                 f"Buffer value ({x_bv}, {y_bv}) cannot be a string after processing"
             )
 
-        if x_inc is not None:
+        if x_inc is not None and y_inc is not None:
             x_inc = parse_increment(
                 x_inc, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="x"
             )
-            if y_inc is None:
-                y_inc = x_inc
-            else:
-                y_inc = parse_increment(
-                    y_inc,
-                    crs=self.get_crs(default="EPSG:4326"),
-                    at=self.center(),
-                    axis="y",
-                )
+            y_inc = parse_increment(
+                y_inc,
+                crs=self.get_crs(default="EPSG:4326"),
+                at=self.center(),
+                axis="y",
+            )
 
             # This is questionable behavior and I don't remember
             # the intention; nothing seems to use this functionality,
