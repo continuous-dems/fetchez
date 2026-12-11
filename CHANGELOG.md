@@ -8,8 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- Expanded `Region.buffer()` with CRS-aware unit conversion, configurable percentage modes, signed buffer distances, explicit increment rounding policies, and geographic boundary handling.
-- Added regression tests for spatial buffering, including grid registration, geographic limits, and legacy behavior.
 - Expanded the `fetchez region` CLI with `info`, `intersect`, `merge`, and `snap` commands for inspecting and manipulating spatial regions.
 - Support for multiple region inputs and reading region definitions from stdin, enabling composable command-line workflows.
 - Shared source and target CRS options across region commands, with support for geographic and projected processing regions.
@@ -32,8 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
 
 ### Changed
-- Improved spatial buffer validation, independent axis handling, and floating-point precision while preserving legacy buffering defaults for backward compatibility.
-- Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
 - Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
 - Improved region information output with CRS definitions, coordinate units, dimensions, and center coordinates.
 - Improved feature naming and optional inclusion of names in command output.

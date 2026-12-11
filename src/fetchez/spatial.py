@@ -570,197 +570,44 @@ class Region:
     def buffer(
         self,
         pct: float = 5,
-        x_bv: float | str | None = None,
-        y_bv: float | str | None = None,
-        x_inc: float | str | None = None,
-        y_inc: float | str | None = None,
-        *,
-        pct_mode: str = "mean",
-        rounding: str = "legacy",
-        geographic: str = "allow",
+        x_bv: float | None = None,
+        y_bv: float | None = None,
+        x_inc: float | None = None,
+        y_inc: float | None = None,
     ):
-        """Buffer the rectangular region in place and return self.
+        """Buffer the region in place."""
 
-        Positive distances expand; negative distances contract. Explicit
-        distances take precedence over pct; an omitted axis has zero buffer.
-        Numeric values are native coordinate units. Unit-suffixed strings
-        use parse_increment at the original region center (WGS84 if no CRS
-        is specified). Unit conversion is approximate for geographic regions.
-
-        Percentage modes: mean (legacy), axis, min, max. The percentage is
-        applied per side, not to the total width or height change.
-
-        Increments round the *margin*, not the region coordinates, retaining
-        the original grid origin. If only x_inc is given, use it on both axes
-        (convert separately for each axis). With only y_inc, round Y only.
-        Rounding modes: legacy (truncate toward zero, retain subcell margins),
-        outward (toward a larger envelope), inward (toward a smaller envelope),
-        nearest (ties to even), none. Zero margins remain zero.
-
-        Geographic policies: allow (legacy), raise (reject out-of-domain
-        bounds), clip (intersect with the nonwrapping geographic domain).
-        Clipping may break grid alignment and does not wrap across the
-        antimeridian. Policies use WGS84 if no CRS is specified and do not
-        affect projected regions.
-
-        Invalid input regions remain unchanged for compatibility. Invalid
-        parameters or resulting bounds raise ValueError without mutation.
-        Zero-width/height input regions may be expanded, but contraction
-        cannot collapse a previously positive dimension.
-        """
         if not self.valid_p(check_xy=False):
             return self
 
-        if pct_mode not in ("mean", "axis", "min", "max"):
-            raise ValueError(f"Unknown percentage buffer mode: {pct_mode!r}")
-
-        if rounding not in ("legacy", "outward", "inward", "nearest", "none"):
-            raise ValueError(f"Unknown buffer rounding mode: {rounding!r}")
-
-        if geographic not in ("allow", "clip", "raise"):
-            raise ValueError(f"Unknown geographic buffer policy: {geographic!r}")
-
-        crs = None
-        at = None
-
-        def resolve_crs():
-            nonlocal crs
-            if crs is None:
-                crs = self.get_crs()
-
-            return crs
-
-        def coordinate_distance(value, axis):
-            """Parse signed distances without relaxing increment validation."""
-            if value is None:
-                return 0.0
-
-            try:
-                number = float(value)
-            except (TypeError, ValueError, OverflowError) as exc:
-                text = str(value).strip()
-                sign = -1 if text.startswith("-") else 1
-                magnitude = text[1:].strip() if text.startswith(("-", "+")) else text
-                # A zero with a recognized unit needs no CRS conversion.
-                if magnitude and magnitude[-1] in "dmscefkMnut":
-                    try:
-                        if float(magnitude[:-1]) == 0:
-                            return 0.0
-                    except ValueError:
-                        pass
-
-                nonlocal at
-                target = resolve_crs()
-                if at is None:
-                    at = Transformer.from_crs(
-                        target, "EPSG:4326", always_xy=True
-                    ).transform(*self.center(), errcheck=True)
-                number = parse_increment(magnitude, crs=target, at=at, axis=axis)
-                if number is None:
-                    raise ValueError(
-                        f"Invalid {axis}-axis buffer distance: {value!r}"
-                    ) from exc
-
-                number *= sign
-
-            if not math.isfinite(number):
-                raise ValueError(f"Buffer distance must be finite: {value!r}")
-
-            return number
-
-        x_span = self.xmax - self.xmin
-        y_span = self.ymax - self.ymin
         if x_bv is None and y_bv is None:
-            try:
-                pct = float(pct)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError("Buffer percentage must be finite") from exc
-
-            if not math.isfinite(pct):
-                raise ValueError("Buffer percentage must be finite")
-
+            x_span = self.xmax - self.xmin
+            y_span = self.ymax - self.ymin
             x_bv = x_span * (pct / 100.0)
             y_bv = y_span * (pct / 100.0)
-            if pct_mode == "mean":
-                x_bv = y_bv = (x_bv + y_bv) / 2.0
-            elif pct_mode == "min":
-                x_bv = y_bv = min(x_span, y_span) * (pct / 100.0)
-            elif pct_mode == "max":
-                x_bv = y_bv = max(x_span, y_span) * (pct / 100.0)
-        else:
-            x_bv = coordinate_distance(x_bv, "x")
-            y_bv = coordinate_distance(y_bv, "y")
+            # Average buffer if not specified separately
+            avg_buf = (x_bv + y_bv) / 2.0
+            x_bv = avg_buf
+            y_bv = avg_buf
 
-        def round_margin(margin, increment, axis):
-            if increment is None:
-                return margin
-            step = coordinate_distance(increment, axis)
-            if step <= 0:
-                raise ValueError(f"{axis}-axis buffer increment must be positive")
+        x_bv = x_bv if x_bv else 0
+        y_bv = y_bv if y_bv else 0
 
-            if rounding == "none" or margin == 0:
-                return margin
+        if x_inc is not None:
+            if y_inc is None:
+                y_inc = x_inc
 
-            index = margin / step
-            if not math.isfinite(index):
-                raise ValueError("Buffer margin/increment ratio must be finite")
+            tmp_x_bv = int(x_bv / x_inc) * float(x_inc)
+            tmp_y_bv = int(y_bv / y_inc) * float(y_inc)
+            if tmp_x_bv != 0:
+                x_bv = tmp_x_bv
+            if tmp_y_bv != 0:
+                y_bv = tmp_y_bv
 
-            if rounding == "legacy":
-                # Preserve the historical behavior, including subcell margins.
-                rounded = int(index) * step
-                return rounded if rounded != 0 else margin
-
-            index = _snap_pixel_boundary(index)
-            operation = {
-                "outward": math.ceil,
-                "inward": math.floor,
-                "nearest": round,
-            }[rounding]
-            return operation(index) * step
-
-        if not all(math.isfinite(v) for v in (x_bv, y_bv)):
-            raise ValueError("Buffer margins must be finite")
-        x_bv = round_margin(x_bv, x_inc, "x")
-        y_bv = round_margin(y_bv, x_inc if y_inc is None else y_inc, "y")
-
-        result = Region(
-            self.xmin - x_bv,
-            self.xmax + x_bv,
-            self.ymin - y_bv,
-            self.ymax + y_bv,
-            srs=self.srs,
-        )
-
-        def validate_result():
-            if (
-                not result.valid_p(check_xy=False)
-                or (x_span > 0 and result.xmin >= result.xmax)
-                or (y_span > 0 and result.ymin >= result.ymax)
-            ):
-                raise ValueError("Buffer produced invalid or collapsed region bounds")
-
-        validate_result()
-        if geographic != "allow" and resolve_crs().is_geographic:
-            # Geographic CRSs may use angular units other than degrees.
-            lon_limit = math.pi / crs.axis_info[0].unit_conversion_factor
-            lat_limit = (math.pi / 2) / crs.axis_info[1].unit_conversion_factor
-            if geographic == "raise":
-                if (
-                    result.xmin < -lon_limit
-                    or result.xmax > lon_limit
-                    or result.ymin < -lat_limit
-                    or result.ymax > lat_limit
-                ):
-                    raise ValueError("Buffered region exceeds geographic bounds")
-
-            else:
-                result.xmin = max(result.xmin, -lon_limit)
-                result.xmax = min(result.xmax, lon_limit)
-                result.ymin = max(result.ymin, -lat_limit)
-                result.ymax = min(result.ymax, lat_limit)
-                validate_result()
-
-        self.xmin, self.xmax, self.ymin, self.ymax = result
+        self.xmin -= x_bv
+        self.xmax += x_bv
+        self.ymin -= y_bv
+        self.ymax += y_bv
         return self
 
     def center(self):
