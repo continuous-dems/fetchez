@@ -378,7 +378,13 @@ class Multibeam(FetchModule):
 # =============================================================================
 # MBDB Module (ArcGIS)
 # =============================================================================
-@cli.cli_opts(help_text="NOAA MBDB (ArcGIS Feature Server)")
+@cli.cli_opts(
+    help_text="NOAA MBDB (ArcGIS Feature Server)",
+    swath_buffer=(
+        "Also check files whose track passes within this many meters of the "
+        "region, keeping those whose .inf coverage mask reaches it [Default: 0, off]"
+    ),
+)
 class MBDB(FetchModule):
     name = "mbdb"
     meta_category = "Bathymetry"
@@ -400,6 +406,7 @@ class MBDB(FetchModule):
         layer: int = 0,
         want_inf: bool = True,
         want_check: bool = True,
+        swath_buffer: float = 0.0,
         **kwargs,
     ):
         super().__init__(name="mbdb", **kwargs)
@@ -408,6 +415,11 @@ class MBDB(FetchModule):
         self.layer = utils.int_or(layer, 0)
         self._mb_features_query_url = f"{MBDB_FEATURES_URL}/{self.layer}/query?"
         self.want_check = want_check
+        self.swath_buffer = float(swath_buffer or 0)
+        if not self.swath_buffer >= 0:
+            raise ValueError(
+                f"swath_buffer must be a distance in meters >= 0, not {swath_buffer!r}"
+            )
 
     def check_inf_region(self, mb_url: str) -> Tuple[str, Optional[Tuple]]:
         """Fetch remote .inf file and parse its coverage mask geometry."""
@@ -492,11 +504,23 @@ class MBDB(FetchModule):
             "returnGeometry": "true",
         }
 
+        # The server matches the region against each file's ship track, often
+        # just its first and last ping, but a swath reaches well past its track
+        # in deep water. With swath_buffer, also ask for tracks within that
+        # distance of the region, and keep those files only where their .inf
+        # coverage mask reaches it. (The server rejects a distance of 0.)
+        region_geom = None
+        if self.swath_buffer > 0:
+            params["distance"] = self.swath_buffer
+            params["units"] = "esriSRUnit_Meter"
+            region_geom = self.wgs_region.to_shapely()
+
         logger.debug("Querying MBDB ArcGIS Server...")
         features = self._query_features(params)
         logger.debug(f"MBDB found {len(features)} surveys.")
 
         unverified = []
+        unread = []
         for feature in features:
             attrs = feature.get("attributes", {})
             data_file = attrs.get("DATA_FILE")
@@ -524,11 +548,33 @@ class MBDB(FetchModule):
 
             if status == "missing":
                 continue
+
+            inf_error = None
+            try:
+                _, mask_geom = self.check_inf_region(download_url)
+            except core.FetchError as exc:
+                logger.debug(f"MBDB could not read {inf_url}: {exc}")
+                mask_geom, inf_error = None, exc
+
+            if (
+                region_geom is not None
+                and geom is not None
+                and not geom.intersects(region_geom)
+            ):
+                # Found only through swath_buffer: keep it only if its .inf
+                # coverage mask reaches the region. Without a readable .inf it
+                # is left out, and an unreachable server keeps the list uncached.
+                if mask_geom is None:
+                    if isinstance(inf_error, core.FetchRetryExhausted):
+                        unread.append(download_url)
+                    continue
+                if not mask_geom.intersects(region_geom):
+                    continue
+
             if status == "unknown":
                 logger.warning(f"MBDB could not check {download_url}; keeping it.")
                 unverified.append(download_url)
 
-            _, mask_geom = self.check_inf_region(download_url)
             try:
                 results_geom = mask_geom.export_to_wkt()
                 results_geom = spatial.normalize_geometry(mask_geom)
@@ -561,6 +607,13 @@ class MBDB(FetchModule):
                 f"MBDB could not check {len(unverified)} of {len(features)} survey "
                 "files (server busy or unreachable); they are listed unverified "
                 "and the list is not cached."
+            )
+            self._discovery_failed = True
+        if unread:
+            logger.error(
+                f"MBDB could not read the .inf of {len(unread)} files whose track "
+                "passes near the region (server busy or unreachable); they are "
+                "left out and the list is not cached."
             )
             self._discovery_failed = True
         return self
