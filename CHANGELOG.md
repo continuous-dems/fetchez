@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Independent batch resumption policy (`resume`, `--resume/--no-resume`), allowing completed batches to be reprocessed without reacquiring source data.
 - `Region.is_geographic_envelope()` for validating conventional, nonwrapping longitude/latitude bounding boxes.
 - Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
+- `mbdb` `swath_buffer` option (meters, off by default): the MapServer query also returns files whose ship track passes within that distance of the region, and those are listed when their `.inf` coverage mask intersects the region, so a swath that covers the region from a track outside it is no longer missed (#601).
 
 ### Changed
 - Improved type annotations and input contracts for spatial increment parsing.
@@ -79,6 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fetch.fetch_ftp_file` now uses `atomic_output` for outputs.
 - Acquisition overwrite settings are excluded from module identity and discovery cache keys.
 - Distinct ArcGIS feature queries against the same layer no longer share the same logical dataset identity.
+- `mbdb` no longer aborts discovery when a file's `.inf` cannot be fetched (for example a 404); a file whose track crosses the region is still listed.
 
 ### Breaking Changes
 
