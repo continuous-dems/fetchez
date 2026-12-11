@@ -613,8 +613,10 @@ class Region:
 
         if pct_mode not in ("mean", "axis", "min", "max"):
             raise ValueError(f"Unknown percentage buffer mode: {pct_mode!r}")
+
         if rounding not in ("legacy", "outward", "inward", "nearest", "none"):
             raise ValueError(f"Unknown buffer rounding mode: {rounding!r}")
+
         if geographic not in ("allow", "clip", "raise"):
             raise ValueError(f"Unknown geographic buffer policy: {geographic!r}")
 
@@ -625,6 +627,7 @@ class Region:
             nonlocal crs
             if crs is None:
                 crs = self.get_crs()
+
             return crs
 
         def coordinate_distance(value, axis):
