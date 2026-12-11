@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 
 """
-fetchez.recipes.modifiers
-~~~~~~~~~~~~~~
+fetchez.recipes.modifiers.region_buffer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Modifies the recipes region value by buffering it.
 
@@ -12,33 +12,149 @@ Modifies the recipes region value by buffering it.
 """
 
 import logging
+import math
+
+from pyproj import Transformer
+
 from fetchez.recipes.modifiers import BaseModifier
+from fetchez.spatial import (
+    Region,
+    horizontal_crs,
+    parse_increment_pair,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class RegionBufferModifier(BaseModifier):
     name = "region-buffer"
-    meta_desc = "Expands the target region by a specified amount or percentage."
 
-    def __init__(self, buffer_val=None, buffer_pct=None, **kwargs):
-        # Allow passing buffer_val=0.1 or buffer_pct=5
-        self.buffer_val = float(buffer_val) if buffer_val is not None else None
+    meta_desc = (
+        "Expand the target region by a coordinate distance, "
+        "percentage, or number of grid pixels."
+    )
+
+    def __init__(
+        self,
+        buffer_val=None,
+        buffer_pct=None,
+        buffer_pixels=None,
+        resolution=None,
+        **kwargs,
+    ):
+        self.buffer_val = buffer_val
         self.buffer_pct = float(buffer_pct) if buffer_pct is not None else None
+        self.buffer_pixels = float(buffer_pixels) if buffer_pixels is not None else None
+        self.resolution = resolution
 
-    def apply(self, config):
-        region = config.get("region")
-        if not region:
-            return config
+        modes = (
+            self.buffer_val,
+            self.buffer_pct,
+            self.buffer_pixels,
+        )
 
-        if self.buffer_val is None and self.buffer_pct is None:
-            logger.warning(
-                f"[{self.name}] No buffer_val or buffer_pct provided. Defaulting to 5% buffer."
+        n_modes = sum(value is not None for value in modes)
+
+        if n_modes > 1:
+            raise ValueError(
+                "Specify only one of buffer_val, buffer_pct, or buffer_pixels."
             )
+
+        if n_modes == 0:
             self.buffer_pct = 5.0
 
-        buffer_region = region.buffer(val=self.buffer_val, pct=self.buffer_pct)
-        config["region"] = buffer_region.to_list()
+        for name, value in (
+            ("buffer_pct", self.buffer_pct),
+            ("buffer_pixels", self.buffer_pixels),
+        ):
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"{name} must be finite and non-negative.")
 
-        logger.info(f"[{self.name}] Applied buffer to region.")
+        if self.buffer_pixels is not None:
+            if self.resolution is None:
+                raise ValueError("buffer_pixels requires resolution.")
+
+            if not self.buffer_pixels.is_integer():
+                raise ValueError("buffer_pixels must be a whole number.")
+
+        elif self.resolution is not None:
+            raise ValueError("resolution requires buffer_pixels.")
+
+    @staticmethod
+    def _reference_point(region):
+        """Return the region center in WGS84."""
+
+        transformer = Transformer.from_crs(
+            horizontal_crs(region.srs),
+            "EPSG:4326",
+            always_xy=True,
+        )
+
+        return transformer.transform(
+            *region.center(),
+            errcheck=True,
+        )
+
+    def apply(self, config):
+        bounds = config.get("region")
+
+        if bounds is None:
+            return config
+
+        region = Region.from_list(
+            bounds,
+            srs=config.get("region-srs"),
+        )
+
+        if region is None or not region.valid_p():
+            raise ValueError(f"[{self.name}] Invalid region: {bounds}")
+
+        region.srs = region.srs or "EPSG:4326"
+
+        buffered = region.copy()
+
+        if self.buffer_pct is not None:
+            buffered.buffer(pct=self.buffer_pct)
+
+        elif self.buffer_val is not None:
+            at = self._reference_point(region)
+
+            x_bv, y_bv = parse_increment_pair(
+                self.buffer_val,
+                crs=region.srs,
+                at=at,
+            )
+
+            buffered.buffer(x_bv=x_bv, y_bv=y_bv)
+
+        elif self.buffer_pixels is not None:
+            at = self._reference_point(region)
+
+            x_inc, y_inc = parse_increment_pair(
+                self.resolution,
+                crs=region.srs,
+                at=at,
+            )
+
+            buffered.buffer(
+                x_bv=self.buffer_pixels * x_inc,
+                y_bv=self.buffer_pixels * y_inc,
+            )
+
+        if not buffered.valid_p():
+            raise ValueError(f"[{self.name}] Buffer produced invalid region.")
+
+        config["region"] = buffered.to_list()
+
+        config["region-srs"] = (
+            region.srs if isinstance(region.srs, str) else region.srs.to_string()
+        )
+
+        logger.info(
+            "[%s] Applied buffer to region: %s -> %s",
+            self.name,
+            region.format("gmt"),
+            buffered.format("gmt"),
+        )
+
         return config
