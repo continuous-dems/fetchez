@@ -394,3 +394,144 @@ def test_increment_rejects_invalid_horizontal_crs(crs):
 def test_increment_pair_positive_finite_contract(value, crs, at):
     x, y = parse_increment_pair(value, crs=crs, at=at)
     assert all(math.isfinite(v) and v > 0 for v in (x, y))
+
+
+# Region-aware increments and reference-location contracts.
+
+
+@pytest.mark.parametrize("prefix", ["loc:", "place:", "LOC:"])
+def test_increment_place_reference(monkeypatch, prefix):
+    from fetchez import spatial
+
+    queries = []
+
+    def resolve(query):
+        queries.append(query)
+        return (-117.0, 45.0)
+
+    monkeypatch.setattr(spatial, "point_from_place", resolve)
+    query = prefix + "Example"
+    assert parse_increment("100e", at=query) == pytest.approx(
+        parse_increment("100e", at=(-117, 45))
+    )
+    assert queries == [query]
+
+
+def test_increment_unresolved_place(monkeypatch):
+    from fetchez import spatial
+
+    monkeypatch.setattr(spatial, "point_from_place", lambda query: None)
+    with pytest.raises(ValueError, match="Could not resolve reference location"):
+        parse_increment("100e", at="loc:Unknown")
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        "Example",
+        (),
+        (1,),
+        (1, 2, 3),
+        (math.nan, 0),
+        (0, math.inf),
+        (0, 91),
+        (0, -91),
+    ],
+)
+def test_invalid_increment_reference(at):
+    with pytest.raises(ValueError):
+        parse_increment("100e", at=at)
+
+
+@pytest.mark.parametrize("at", [[-117, 45], (-117, 45)])
+def test_increment_reference_sequence(at):
+    assert parse_increment_pair("100e", at=at) == pytest.approx(
+        parse_increment_pair("100e", at=(-117, 45))
+    )
+
+
+def test_increment_general_sequence_inputs():
+    from collections import UserList
+    from fractions import Fraction
+
+    values = UserList(["1s", Fraction(1, 9), 2])
+    assert parse_increment_list(values) == pytest.approx([1 / 3600, 1 / 9, 2])
+    assert list(values) == ["1s", Fraction(1, 9), 2]
+    assert parse_increment_list(range(1, 4)) == [1.0, 2.0, 3.0]
+    pair = UserList(["1s"])
+    assert parse_increment_pair(pair) == pytest.approx((1 / 3600, 1 / 3600))
+    assert pair == ["1s"]
+
+
+@pytest.mark.parametrize("srs", [None, 4326, "OGC:CRS84", "EPSG:4326+3855"])
+def test_region_geographic_increment_methods(srs):
+    from fetchez.spatial import Region
+
+    region = Region(-118, -116, 44, 46, srs=srs)
+    before = tuple(region)
+    assert region.geographic_center() == pytest.approx((-117, 45))
+    assert region.increment("1s") == pytest.approx(1 / 3600)
+    x, y = region.increment_pair("1k")
+    assert x == pytest.approx(parse_increment("1k", at=(-117, 45), axis="x"))
+    assert y == pytest.approx(parse_increment("1k", at=(-117, 45), axis="y"))
+    assert x > y > 0
+    assert region.increment_list("1k/1k", axis=("x", "y")) == pytest.approx([x, y])
+    assert region.increment_list(["1s", "3s", "9s"]) == pytest.approx(
+        [1 / 3600, 3 / 3600, 9 / 3600]
+    )
+    assert tuple(region) == before and region.srs == srs
+
+
+def test_region_projected_increment_methods():
+    from pyproj import Transformer
+    from fetchez.spatial import Region
+
+    forward = Transformer.from_crs(4326, 32611, always_xy=True)
+    cx, cy = forward.transform(-117, 33)
+    region = Region(cx - 500, cx + 500, cy - 500, cy + 500, srs=32611)
+    before = tuple(region)
+    assert region.geographic_center() == pytest.approx((-117, 33), abs=1e-9)
+    x1, _ = forward.transform(-117 + 1 / 3600, 33)
+    _, y1 = forward.transform(-117, 33 + 1 / 3600)
+    expected = (x1 - cx, y1 - cy)
+    assert region.increment_pair("1s") == pytest.approx(expected)
+    assert region.increment("1s", axis="y") == pytest.approx(expected[1])
+    assert region.increment_list("1s/1s", axis=("x", "y")) == pytest.approx(expected)
+    assert region.increment_pair("500e/250e") == (500.0, 250.0)
+    assert tuple(region) == before and region.srs == 32611
+
+
+@pytest.mark.parametrize("bounds", [(None, None, None, None), (1, 0, 0, 1)])
+def test_region_increment_methods_reject_invalid_region(bounds):
+    from fetchez.spatial import Region
+
+    region = Region(*bounds)
+    assert region.center() == (None, None)
+    with pytest.raises(ValueError, match="invalid region"):
+        region.geographic_center()
+    for method in (region.increment, region.increment_pair, region.increment_list):
+        with pytest.raises(ValueError, match="invalid region"):
+            method("1s")
+
+
+def test_region_increment_error_contracts():
+    from fetchez.spatial import Region
+
+    region = Region(-118, -116, 44, 46)
+    for value in (None, "invalid", 0, -1):
+        assert parse_increment(value) is None
+        with pytest.raises(ValueError, match="Invalid increment"):
+            region.increment(value)
+    with pytest.raises(ValueError):
+        region.increment_pair("1s/2s/3s")
+    with pytest.raises(ValueError):
+        region.increment_list("1s/2s", axis=("x",))
+
+
+def test_region_point_center_supports_increments():
+    from fetchez.spatial import Region
+
+    region = Region(-117, -117, 45, 45)
+    assert not region.valid_p()
+    assert region.geographic_center() == pytest.approx((-117, 45))
+    assert region.increment("1s") == pytest.approx(1 / 3600)

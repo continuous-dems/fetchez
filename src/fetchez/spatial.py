@@ -16,7 +16,7 @@ import json
 import math
 import logging
 from pathlib import Path
-from typing import Union, List, Tuple, Optional
+from typing import Union, List, Tuple, Optional, TypeAlias, Sequence, Literal
 from fractions import Fraction
 
 from shapely.geometry import shape, box
@@ -55,6 +55,16 @@ def _snap_pixel_boundary(value, tol=1e-9):
 # Increment parsing and CRS-aware conversion
 # =============================================================================
 
+IncrementValue: TypeAlias = str | int | float | Fraction
+
+IncrementInput: TypeAlias = IncrementValue | None
+
+IncrementSequence: TypeAlias = IncrementValue | Sequence[IncrementValue]
+
+IncrementAxis: TypeAlias = Literal["x", "y"]
+
+IncrementReference: TypeAlias = Sequence[float] | str | None
+
 _INCREMENT_NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _LINEAR_METERS = {
     "e": 1.0,  # meters
@@ -67,7 +77,9 @@ _LINEAR_METERS = {
 }
 
 
-def _validate_converted_increment(result, value, crs, axis):
+def _validate_converted_increment(
+    result: float, value: IncrementInput, crs: CRS, axis: IncrementAxis
+) -> float:
     """Ensure a converted increment is finite and positive."""
 
     if not math.isfinite(result) or result <= 0:
@@ -80,7 +92,7 @@ def _validate_converted_increment(result, value, crs, axis):
     return result
 
 
-def _parse_fraction(text):
+def _parse_fraction(text: str) -> float | None:
     """Parse a parenthesized positive number or ratio."""
     text = text.strip()
 
@@ -103,27 +115,33 @@ def _parse_fraction(text):
         return None
 
 
-def _parse_increment_value(value):
+def _parse_increment_value(
+    value: IncrementInput,
+) -> tuple[float, str | None] | None:
     """Return (positive magnitude, unit) or None for an invalid increment."""
+
     if value is None:
         return None
 
     if isinstance(value, Fraction):
         try:
-            number = float(value)
+            magnitude = float(value)
         except OverflowError:
             return None
-        return (number, None) if math.isfinite(number) and number > 0 else None
+
+        return (magnitude, None) if math.isfinite(magnitude) and magnitude > 0 else None
 
     text = str(value).strip()
     if not text or text.lower() == "none":
         return None
 
-    unit = None
+    unit: str | None = None
 
     if text[-1] in "dmscefkMnut":
         unit = text[-1]
         text = text[:-1].strip()
+
+    number: float | None
 
     try:
         if text.startswith("("):
@@ -139,7 +157,13 @@ def _parse_increment_value(value):
     return number, unit
 
 
-def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
+def parse_increment(
+    value: IncrementInput,
+    crs="EPSG:4326",
+    *,
+    at: IncrementReference = None,
+    axis: IncrementAxis = "x",
+) -> float | None:
     """Parse one positive GMT-style increment into coordinate units of *crs*.
 
     Supports ordinary numeric increments (``1s``, ``0.5m``) and
@@ -180,21 +204,31 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
     if unit is None:
         return number
 
-    if at is not None:
-        if len(at) != 2 or not all(math.isfinite(float(v)) for v in at):
-            if str(at).lower().startswith(("loc:", "place:")):
-                lon, lat = point_from_place(at)
-            else:
-                raise ValueError(
-                    "at must be a finite (longitude, latitude) pair or a 'loc:' place name."
-                )
-        else:
-            lon, lat = map(float, at)
-
-        if not (-90 <= lat <= 90):
-            raise ValueError("reference latitude must be between -90 and 90")
-    else:
+    if at is None:
         lon, lat = 0.0, 0.0
+
+    elif isinstance(at, str):
+        if not at.lower().startswith(("loc:", "place:")):
+            raise ValueError("Reference location must use 'loc:' or 'place:'")
+
+        point = point_from_place(at)
+
+        if point is None:
+            raise ValueError(f"Could not resolve reference location: {at!r}")
+
+        lon, lat = point
+
+    else:
+        if len(at) != 2:
+            raise ValueError("at must be a (longitude, latitude) pair")
+
+        lon, lat = map(float, at)
+
+    if not (math.isfinite(lon) and math.isfinite(lat)):
+        raise ValueError("Reference coordinates must be finite")
+
+    if not (-90 <= lat <= 90):
+        raise ValueError("Reference latitude must be between -90 and 90")
 
     if unit in "dmsc":
         degrees = number / (60.0 if unit == "m" else 3600.0 if unit in "sc" else 1.0)
@@ -232,6 +266,9 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
         return _validate_converted_increment(result, value, target, axis)
 
     geod = target.get_geod()
+    if geod is None:
+        raise ValueError(f"Cannot determine ellipsoid for CRS: {target.to_string()}")
+
     azimuth = 90 if axis == "x" else 0
     lon2, lat2, _ = geod.fwd(lon, lat, azimuth, meters)
     # delta = abs((lon2 - lon) if axis == "x" else (lat2 - lat))
@@ -256,7 +293,7 @@ def parse_increment(value, crs="EPSG:4326", *, at=None, axis="x"):
 parse_increments = parse_increment
 
 
-def _split_increment_list(value):
+def _split_increment_list(value: str) -> list[str]:
     """Split a '/'-separated increment list, ignoring slashes inside parentheses.
 
     Returns the items as stripped strings.
@@ -288,7 +325,27 @@ def _split_increment_list(value):
     return items
 
 
-def parse_increment_list(value, crs="EPSG:4326", *, at=None, axis="x"):
+def _normalize_increment_items(
+    value: IncrementSequence,
+) -> tuple[IncrementValue, ...]:
+    """Normalize an increment specification into individual items."""
+
+    if isinstance(value, str):
+        return tuple(_split_increment_list(value))
+
+    if isinstance(value, Sequence):
+        return tuple(value)
+
+    return (value,)
+
+
+def parse_increment_list(
+    value: IncrementSequence,
+    crs="EPSG:4326",
+    *,
+    at: IncrementReference = None,
+    axis: IncrementAxis | Sequence[IncrementAxis] = "x",
+) -> list[float]:
     """Return a list of increments from a '/'-separated string or a sequence.
 
     Accepts any number of increments, e.g. ``1s``, ``1s/3s/9s`` or
@@ -306,12 +363,11 @@ def parse_increment_list(value, crs="EPSG:4326", *, at=None, axis="x"):
             ``axis`` does not match the number of items, or `parse_increment`
             raises.
     """
-    if isinstance(value, (tuple, list)):
-        items = list(value)
-    elif isinstance(value, str):
-        items = _split_increment_list(value)
-    else:
-        items = [value]
+
+    items = _normalize_increment_items(value)
+
+    if not items:
+        raise ValueError("Increment list is empty")
 
     if not items:
         raise ValueError("Increment list is empty")
@@ -335,7 +391,9 @@ def parse_increment_list(value, crs="EPSG:4326", *, at=None, axis="x"):
     return increments
 
 
-def parse_increment_pair(value, crs="EPSG:4326", *, at=None):
+def parse_increment_pair(
+    value: IncrementSequence, crs="EPSG:4326", *, at: IncrementReference = None
+) -> tuple[float, float]:
     """Return (x_increment, y_increment) from a single value or an x/y pair.
 
     A single value applies to both axes. Slashes inside parentheses
@@ -346,12 +404,7 @@ def parse_increment_pair(value, crs="EPSG:4326", *, at=None):
         ValueError: If there are more than two increments, or for any reason
             `parse_increment_list` raises.
     """
-    if isinstance(value, (tuple, list)):
-        items = list(value)
-    elif isinstance(value, str):
-        items = _split_increment_list(value)
-    else:
-        items = [value]
+    items = _normalize_increment_items(value)
 
     if len(items) == 1:
         items = items * 2
@@ -563,6 +616,75 @@ class Region:
             -180 <= self.xmin < self.xmax <= 180 and -90 <= self.ymin < self.ymax <= 90
         )
 
+    def increment(
+        self,
+        value: IncrementInput,
+        *,
+        axis: IncrementAxis = "x",
+    ) -> float:
+        """Convert an increment to the region's horizontal CRS units.
+
+        Uses the geographic coordinates of the region's center
+        as the reference location for conversions between angular
+        and linear units.
+
+        Parameters
+        ----------
+        value
+            Numeric or GMT-style spatial increment, such as
+            0.25, "1s", "500e", or "(1/9)s".
+        axis : str
+            Coordinate axis, either "x" or "y".
+
+        Returns
+        -------
+        float
+            Positive increment in the region's coordinate units.
+
+        Raises
+        ------
+        ValueError
+            If the region or increment is invalid.
+        """
+        increment = parse_increment(
+            value,
+            crs=self.get_crs(),
+            at=self.geographic_center(),
+            axis=axis,
+        )
+
+        if increment is None:
+            raise ValueError(f"Invalid increment: {value!r}")
+
+        return increment
+
+    def increment_pair(
+        self,
+        value: IncrementSequence,
+    ) -> tuple[float, float]:
+        """Convert an X/Y increment pair to region CRS units."""
+
+        return parse_increment_pair(
+            value,
+            crs=self.get_crs(),
+            at=self.geographic_center(),
+        )
+
+    def increment_list(
+        self,
+        value: IncrementSequence,
+        *,
+        axis: IncrementAxis | Sequence[IncrementAxis] = "x",
+    ) -> list[float]:
+        """Convert a sequence of increments to region CRS units."""
+
+        return parse_increment_list(
+            value,
+            crs=self.get_crs(),
+            at=self.geographic_center(),
+            axis=axis,
+        )
+
     # --- Manipulation Etc.---
     def copy(self):
         return Region(self.xmin, self.xmax, self.ymin, self.ymax, srs=self.srs)
@@ -570,72 +692,72 @@ class Region:
     def buffer(
         self,
         pct: float = 5,
-        x_bv: float | str | None = None,
-        y_bv: float | str | None = None,
-        x_inc: float | str | None = None,
-        y_inc: float | str | None = None,
-    ):
+        x_bv: IncrementInput = None,
+        y_bv: IncrementInput = None,
+        x_inc: IncrementInput = None,
+        y_inc: IncrementInput = None,
+    ) -> "Region":
         """Buffer the region in place."""
 
         if not self.valid_p(check_xy=False):
             return self
 
-        x_bv = x_bv or y_bv
-        y_bv = y_bv or x_bv
+        if x_bv is None:
+            x_bv = y_bv
 
-        x_inc = x_inc or y_inc
-        y_inc = y_inc or x_inc
+        if y_bv is None:
+            y_bv = x_bv
+
+        if x_inc is None:
+            x_inc = y_inc
+
+        if y_inc is None:
+            y_inc = x_inc
+
+        def buffer_distance(
+            value: IncrementInput,
+            axis: IncrementAxis,
+        ) -> float:
+            """Convert a buffer distance, permitting zero."""
+            try:
+                if value is not None and float(value) == 0:
+                    return 0.0
+            except (ValueError, TypeError):
+                pass
+
+            return self.increment(value, axis=axis)
+
+        x_buffer: float
+        y_buffer: float
 
         if x_bv is None and y_bv is None:
             x_span = float(self.xmax - self.xmin)
             y_span = float(self.ymax - self.ymin)
-            _x_bv = x_span * (pct / 100.0)
-            _y_bv = y_span * (pct / 100.0)
-            # Average buffer if not specified separately
-            avg_buf = (_x_bv + _y_bv) / 2.0
-            x_bv = avg_buf
-            y_bv = avg_buf
+
+            avg_buffer = ((x_span + y_span) / 2.0) * (pct / 100.0)
+
+            x_buffer = avg_buffer
+            y_buffer = avg_buffer
         else:
-            x_bv = parse_increment(
-                x_bv, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="x"
-            )
-            y_bv = parse_increment(
-                y_bv, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="y"
-            )
-
-        x_bv = x_bv or 0
-        y_bv = y_bv or 0
-
-        if isinstance(x_bv, str) or isinstance(y_bv, str):
-            raise ValueError(
-                f"Buffer value ({x_bv}, {y_bv}) cannot be a string after processing"
-            )
+            x_buffer = buffer_distance(x_bv, "x")
+            y_buffer = buffer_distance(y_bv, "y")
 
         if x_inc is not None and y_inc is not None:
-            x_inc = parse_increment(
-                x_inc, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="x"
-            )
-            y_inc = parse_increment(
-                y_inc,
-                crs=self.get_crs(default="EPSG:4326"),
-                at=self.center(),
-                axis="y",
-            )
+            dx = self.increment(x_inc, axis="x")
+            dy = self.increment(y_inc, axis="y")
 
-            # This is questionable behavior and I don't remember
-            # the intention; nothing seems to use this functionality,
-            # so we'll default to just multiply here for now.
-            # _x_bv = int(x_bv / x_inc) * float(x_inc)
-            # _y_bv = int(y_bv / y_inc) * float(y_inc)
-            x_bv = x_bv * float(x_inc)
-            y_bv = y_bv * float(y_inc)
+            # Preserve historical buffer multiplication behavior.
+            x_buffer *= dx
+            y_buffer *= dy
 
         buffered_region = Region(
-            self.xmin - x_bv,
-            self.xmax + x_bv,
-            self.ymin - y_bv,
-            self.ymax + y_bv,
+            self.xmin - x_buffer,
+            self.xmax + x_buffer,
+            self.ymin - y_buffer,
+            self.ymax + y_buffer,
+            srs=self.srs,
         )
+
         if buffered_region.valid_p():
             self.xmin = buffered_region.xmin
             self.xmax = buffered_region.xmax
@@ -646,12 +768,38 @@ class Region:
 
         return self
 
-    def center(self):
-        """Return center (x, y)."""
+    def center(self) -> tuple[float | None, float | None]:
+        """Return center (x, y) in the region's native CRS."""
 
         if not self.valid_p(check_xy=False):
-            return (None, None)
-        return ((self.xmin + self.xmax) / 2.0, (self.ymin + self.ymax) / 2.0)
+            return None, None
+
+        return (
+            (self.xmin + self.xmax) / 2.0,
+            (self.ymin + self.ymax) / 2.0,
+        )
+
+    def geographic_center(self) -> tuple[float, float]:
+        """Return the region center in WGS84 longitude/latitude."""
+
+        cx, cy = self.center()
+
+        if cx is None or cy is None:
+            raise ValueError("Cannot calculate center of invalid region")
+
+        transformer = Transformer.from_crs(
+            self.get_crs(),
+            "EPSG:4326",
+            always_xy=True,
+        )
+
+        lon, lat = transformer.transform(
+            cx,
+            cy,
+            errcheck=True,
+        )
+
+        return float(lon), float(lat)
 
     def chunk(
         self,
@@ -1426,7 +1574,7 @@ def region_from_geojson(fn: str) -> Optional[List[Region]]:
     return None
 
 
-def point_from_place(query: str) -> Optional[tuple]:
+def point_from_place(query: str) -> tuple[float, float] | None:
     from .modules.nominatim import Nominatim
 
     clean_q = query.split(":", 1)[1] if ":" in query else query
@@ -1436,10 +1584,12 @@ def point_from_place(query: str) -> Optional[tuple]:
     if nom.results:
         res = nom.results[0]
         x, y = res.get("x"), res.get("y")
+
         if x is None or y is None:
             return None
 
-        return (x, y)
+        return float(x), float(y)
+
     return None
 
 
