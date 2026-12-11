@@ -615,7 +615,6 @@ class Region:
 
         if not self.valid_p(check_xy=False):
             return (None, None)
-
         return ((self.xmin + self.xmax) / 2.0, (self.ymin + self.ymax) / 2.0)
 
     def chunk(
