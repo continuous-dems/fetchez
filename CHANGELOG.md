@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Extended `Region.buffer()` with CRS-aware, unit-suffixed buffer distances, supporting both angular and linear units.
+- Added configurable percentage buffering modes (`mean`, `axis`, `min`, and `max`) for greater control over rectangular region expansion.
+- Added explicit buffer rounding policies (`legacy`, `outward`, `inward`, `nearest`, and `none`) to support grid-aligned processing margins.
+- Added geographic boundary handling policies (`allow`, `clip`, and `raise`) for buffering regions near the poles and antimeridian.
+- Added explicit support for signed and zero-valued buffer distances, allowing region contraction and independent axis buffering.
+- Added comprehensive regression tests covering buffer modes, CRS-aware conversions, rounding, geographic boundaries, and backward compatibility.
 - Expanded the `fetchez region` CLI with `info`, `intersect`, `merge`, and `snap` commands for inspecting and manipulating spatial regions.
 - Support for multiple region inputs and reading region definitions from stdin, enabling composable command-line workflows.
 - Shared source and target CRS options across region commands, with support for geographic and projected processing regions.
@@ -29,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regression tests covering execution policies, configuration precedence, spatial normalization, and ArcGIS feature acquisition.
 
 ### Changed
+- Improved `Region.buffer()` validation to reject invalid distances, increments, and contractions without partialy modifying the original region.
+- Retained legacy percentage and rounding behavior by default to preserve compatibility with existing workflows.
 - Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
 - Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
 - Improved region information output with CRS definitions, coordinate units, dimensions, and center coordinates.
@@ -47,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
 
 ### Fixed
+- Fixed independent Y-axis increment rounding when no X-axis increment is supplied.
+- Improved floating-point handling when rounding buffer distances to grid increments, preventing unintended additional cells at near-integer boundaries.
 - Fix platform-dependent path comparison in recipe schema regression tests.
 - Preserve explicit source CRS information when transforming regions.
 - Correct multi-region tileset generation and output handling.
