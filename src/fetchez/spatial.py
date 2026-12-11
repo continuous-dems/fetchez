@@ -570,10 +570,10 @@ class Region:
     def buffer(
         self,
         pct: float = 5,
-        x_bv: float | None = None,
-        y_bv: float | None = None,
-        x_inc: float | None = None,
-        y_inc: float | None = None,
+        x_bv: float | str | None = None,
+        y_bv: float | str | None = None,
+        x_inc: float | str | None = None,
+        y_inc: float | str | None = None,
     ):
         """Buffer the region in place."""
 
@@ -581,33 +581,66 @@ class Region:
             return self
 
         if x_bv is None and y_bv is None:
-            x_span = self.xmax - self.xmin
-            y_span = self.ymax - self.ymin
-            x_bv = x_span * (pct / 100.0)
-            y_bv = y_span * (pct / 100.0)
+            x_span = float(self.xmax - self.xmin)
+            y_span = float(self.ymax - self.ymin)
+            _x_bv = x_span * (pct / 100.0)
+            _y_bv = y_span * (pct / 100.0)
             # Average buffer if not specified separately
-            avg_buf = (x_bv + y_bv) / 2.0
+            avg_buf = (_x_bv + _y_bv) / 2.0
             x_bv = avg_buf
             y_bv = avg_buf
+        else:
+            x_bv = parse_increment(
+                x_bv, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="x"
+            )
+            y_bv = parse_increment(
+                y_bv, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="y"
+            )
 
-        x_bv = x_bv if x_bv else 0
-        y_bv = y_bv if y_bv else 0
+        x_bv = x_bv or 0
+        y_bv = y_bv or 0
+
+        if isinstance(x_bv, str) or isinstance(y_bv, str):
+            raise ValueError(
+                f"Buffer value ({x_bv}, {y_bv}) cannot be a string after processing"
+            )
 
         if x_inc is not None:
+            x_inc = parse_increment(
+                x_inc, crs=self.get_crs(default="EPSG:4326"), at=self.center(), axis="x"
+            )
             if y_inc is None:
                 y_inc = x_inc
+            else:
+                y_inc = parse_increment(
+                    y_inc,
+                    crs=self.get_crs(default="EPSG:4326"),
+                    at=self.center(),
+                    axis="y",
+                )
 
-            tmp_x_bv = int(x_bv / x_inc) * float(x_inc)
-            tmp_y_bv = int(y_bv / y_inc) * float(y_inc)
-            if tmp_x_bv != 0:
-                x_bv = tmp_x_bv
-            if tmp_y_bv != 0:
-                y_bv = tmp_y_bv
+            # This is questionable behavior and I don't remember
+            # the intention; nothing seems to use this functionality,
+            # so we'll default to just multiply here for now.
+            # _x_bv = int(x_bv / x_inc) * float(x_inc)
+            # _y_bv = int(y_bv / y_inc) * float(y_inc)
+            x_bv = x_bv * float(x_inc)
+            y_bv = y_bv * float(y_inc)
 
-        self.xmin -= x_bv
-        self.xmax += x_bv
-        self.ymin -= y_bv
-        self.ymax += y_bv
+        buffered_region = Region(
+            self.xmin - x_bv,
+            self.xmax + x_bv,
+            self.ymin - y_bv,
+            self.ymax + y_bv,
+        )
+        if buffered_region.valid_p():
+            self.xmin = buffered_region.xmin
+            self.xmax = buffered_region.xmax
+            self.ymin = buffered_region.ymin
+            self.ymax = buffered_region.ymax
+        else:
+            logger.error("Buffered region is invalid, returning region unbuffered.")
+
         return self
 
     def center(self):

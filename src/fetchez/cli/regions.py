@@ -382,16 +382,57 @@ def region_echo(region_str, format, out, prefix, with_name, s_srs, t_srs):
     default=5.0,
     help="Percentage to buffer the region (default: 5.0).",
 )
+@click.option(
+    "--x-buffer-value",
+    help="Buffer value in the x direction",
+)
+@click.option(
+    "--y-buffer-value",
+    help="Buffer value in the y direction.",
+)
+@click.option(
+    "--x-increment",
+    help="Buffer increment in the x direction",
+)
+@click.option(
+    "--y-increment",
+    help="Buffer increment in the y direction.",
+)
 # @click.pass_context
-def region_buffer(region_str, format, out, prefix, with_name, s_srs, t_srs, pct):
+def region_buffer(
+    region_str,
+    format,
+    out,
+    prefix,
+    with_name,
+    s_srs,
+    t_srs,
+    pct,
+    x_buffer_value,
+    y_buffer_value,
+    x_increment,
+    y_increment,
+):
     """Expand a region by a given percentage.
 
-    Example: fetchez regions buffer -R -120/-119/34/35 --pct 10
+    \b
+    Examples:
+    fetchez regions buffer -R -120/-119/34/35 --pct 10
+    fetchez regions buffer -R seattle --x-buffer-value "(6/9)s" --x-increment "(1/9)s"
     """
 
     try:
         regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
-        buffered_regions = [region.copy().buffer(pct=pct) for region in regions]
+        buffered_regions = [
+            region.copy().buffer(
+                pct=pct,
+                x_bv=x_buffer_value,
+                y_bv=y_buffer_value,
+                x_inc=x_increment,
+                y_inc=y_increment,
+            )
+            for region in regions
+        ]
         emit_regions(buffered_regions, format, prefix, with_name=with_name, out=out)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
