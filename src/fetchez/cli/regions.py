@@ -14,14 +14,12 @@ Spatial management commands for generating, formatting, and splitting bounding b
 import click
 import json
 
-from pyproj import Transformer
 from pyproj.exceptions import ProjError
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import (
     yield_parsed_regions,
     parse_region,
-    parse_increment,
     region_help_msg,
 )
 
@@ -254,33 +252,6 @@ def init_regions(
     return parsed
 
 
-def region_increment(region, value, *, axis="x"):
-    crs = region.get_crs()
-
-    transformer = Transformer.from_crs(
-        crs,
-        "EPSG:4326",
-        always_xy=True,
-    )
-
-    reference = transformer.transform(
-        *region.center(),
-        errcheck=True,
-    )
-
-    increment = parse_increment(
-        value,
-        crs=crs,
-        at=reference,
-        axis=axis,
-    )
-
-    if increment is None:
-        raise ValueError(f"Invalid increment: {value!r}")
-
-    return increment
-
-
 @click.version_option(package_name="fetchez")
 @click.group(
     cls=FetchezMainGroup,
@@ -480,7 +451,7 @@ def region_split(
             tile
             for region in regions
             for tile in region.chunk(
-                chunk_size=region_increment(region, size),
+                chunk_size=region.increment(size),
                 snap=snap or snap_to_nearest,
                 snap_to_nearest=snap_to_nearest,
             )
@@ -635,7 +606,7 @@ def region_snap(
         snapped_regions = []
         for region in regions:
             snapped_regions.append(
-                region.align(step=region_increment(region, step), to_nearest=to_nearest)
+                region.align(step=region.increment(step), to_nearest=to_nearest)
             )
 
         emit_regions(snapped_regions, format, prefix, with_name=with_name, out=out)

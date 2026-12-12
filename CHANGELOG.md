@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Region-aware spatial increment conversion through `Region.increment()`, `Region.increment_pair()`, and `Region.increment_list()`.
+- `Region.geographic_center()` for obtaining a region's center in WGS84 longitude/latitude.
+- Support for general sequence inputs in spatial increment parsers.
+- User-guide documentation for spatial regions and increments.
 - Expanded the `fetchez region` CLI with `info`, `intersect`, `merge`, and `snap` commands for inspecting and manipulating spatial regions.
 - Support for multiple region inputs and reading region definitions from stdin, enabling composable command-line workflows.
 - Shared source and target CRS options across region commands, with support for geographic and projected processing regions.
@@ -30,8 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mbdb` `swath_buffer` option (meters, off by default): the MapServer query also returns files whose ship track passes within that distance of the region, and those are listed when their `.inf` coverage mask intersects the region, so a swath that covers the region from a track outside it is no longer missed (#601).
 
 ### Changed
+- Improved type annotations and input contracts for spatial increment parsing.
+- Consolidated CLI and Region increment conversion logic.
+- Improved validation of geographic reference locations.
 - Extended `Region.buffer()` to accept 'parsed' increment strings, such as `2m`, etc.
-
 - Updated `regions buffer` cli to align with current `Region.buffer()` options.
 - Centralized region CLI input parsing, validation, CRS handling, naming, and output formatting.
 - Preserve native region CRSs unless a target CRS is explicitly requested by general region operations.
@@ -51,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `arcgis_features` to utilize the new acquisition policy and shared spatial utilities, with request-aware dataset and entry identities (Refs #594).
 
 ### Fixed
+- CRS-aware buffering of projected regions.
+- Explicit zero and single-axis buffer distance handling.
+- Error handling when increment reference locations cannot be resolved.
 - Fix platform-dependent path comparison in recipe schema regression tests.
 - Preserve explicit source CRS information when transforming regions.
 - Correct multi-region tileset generation and output handling.
