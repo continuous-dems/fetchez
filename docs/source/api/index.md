@@ -18,5 +18,6 @@ streams
 readers
 detectors
 fred
+artifacts
 generated_modules/index
 ```
