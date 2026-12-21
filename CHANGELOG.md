@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Introduce `fetchez.artifacts` for shared artifact registration, completion receipts, integrity verification, temporary workspaces and persistent caching.
+- Add artifact catalog metadata filtering, conflict policies and targeted removal.
+- Support locked artifact generation, immutable cache generations and atomic publication.
+- Add caller-provided artifact validators and completed bundle registration.
+
+### Changed
+- Move Artifact and ArtifactCatalog into `fetchez.artifacts`, retaining backward-compatible imports from `fetchez.core`.
+
 ## [0.14.0 - 12-11-26]
 ### Added
 - Region-aware spatial increment conversion through `Region.increment()`, `Region.increment_pair()`, and `Region.increment_list()`.
