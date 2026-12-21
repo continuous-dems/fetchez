@@ -24,6 +24,8 @@ from . import fred
 from . import core
 from . import spatial
 from . import registry
+from . import entry
+from . import artifacts
 from .api import (
     Pipeline,
     search,
@@ -52,6 +54,8 @@ __all__ = [
     "fred",
     "spatial",
     "registry",
+    "entry",
+    "artifacts",
     "search",
     "get",
     "read",
