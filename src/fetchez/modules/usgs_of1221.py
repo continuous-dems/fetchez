@@ -5,7 +5,7 @@
 fetchez.modules.usgs_of1221
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-USGS Open Record 1211 (High-Resolution Coastal Bathymetry) module using FRED.
+USGS Open-File Report 2004-1221 (High-Resolution Coastal Bathymetry) module using FRED.
 """
 
 import logging
@@ -31,7 +31,7 @@ OF1221_METADATA_URL = "https://pubs.usgs.gov/of/2004/1221/"
 OF1221_CRS = "EPSG:26911"
 
 
-class USGS_DS781(FetchModule):
+class USGS_OF1221(FetchModule):
     name = "usgs_of1221"
     meta_category = "Bathymetry"
     meta_desc = "Los Angeles and San Diego Margin High-Resolution Multibeam Bathymetry and Backscatter Data"

@@ -38,6 +38,32 @@ def test_registry_integrity():
         assert hasattr(cls, "run"), f"Module {name} missing 'run' method"
 
 
+def test_builtin_module_class_names_are_unique():
+    """Each built-in module should have its own class name.
+
+    A copy-pasted class name (e.g. two modules both defining USGS_DS781)
+    still registers under the right key, but makes tracebacks, logs and
+    test ids ambiguous, and drops the module out of
+    test_registry_integrity, which only checks keys matching their class.
+    """
+
+    ModuleRegistry.load_builtins()
+    modules = ModuleRegistry.get_registry()
+
+    seen = {}
+    duplicates = []
+    for meta in modules.values():
+        if not meta.get("mod", "").startswith("fetchez.modules."):
+            continue
+        import_path = meta.get("import_path")
+        cls_name = meta.get("cls")
+        if cls_name in seen and seen[cls_name] != import_path:
+            duplicates.append(f"{cls_name}: {seen[cls_name]} and {import_path}")
+        seen.setdefault(cls_name, import_path)
+
+    assert not duplicates, "Duplicate module class names:\n" + "\n".join(duplicates)
+
+
 def test_module_metadata_complete():
     """Ensure all core modules have the required metadata attributes defined."""
 

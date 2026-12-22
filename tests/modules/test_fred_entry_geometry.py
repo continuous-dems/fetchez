@@ -38,7 +38,7 @@ MODULES = [
     (usgs_ds487.USGS_DS487, {"ID": "survey"}),
     (usgs_ds702.USGS_DS702, {"ID": "survey"}),
     (usgs_ds781.USGS_DS781, {"ID": "survey"}),
-    (usgs_of1221.USGS_DS781, {"ID": "survey"}),
+    (usgs_of1221.USGS_OF1221, {"ID": "survey"}),
     (usgs_of2005_1170.USGS_OF2005_1170, {"ID": "cntr10m"}),
     (usgs_of2014_1094.USGS_OF2014_1094, {"ID": "survey"}),
     (usgs_sim3324.USGS_SIM3324, {"ID": "survey"}),
