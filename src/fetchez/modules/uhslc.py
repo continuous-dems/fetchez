@@ -143,7 +143,7 @@ class UHSLC(FetchModule):
                         data_type="water_level",
                         agency="UHSLC",
                         title=f"Station {uhslc_id}: {station_name}, {country}",
-                        geom={"type": "Point", "coordinates": [lon, lat]},
+                        geometry={"type": "Point", "coordinates": [lon, lat]},
                     )
                     found_count += 1
 
@@ -151,7 +151,7 @@ class UHSLC(FetchModule):
             logger.error(f"Error parsing UHSLC metadata: {e}")
         finally:
             if local_meta.exists():
-                local_meta.unlink(mising_ok=True)
+                local_meta.unlink(missing_ok=True)
 
         logger.info(
             f"Found {found_count} UHSLC stations in the requested bounding box."

@@ -112,7 +112,7 @@ class PSMSL(FetchModule):
                             data_type=self.datatype,
                             agency="PSMSL",
                             title=f"Station {station_id}: {station_name}",
-                            geom={"type": "Point", "coordinates": [lon, lat]},
+                            geometry={"type": "Point", "coordinates": [lon, lat]},
                         )
                         found_count += 1
 
