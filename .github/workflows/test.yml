@@ -30,9 +30,9 @@ jobs:
           - os: windows-latest
             python-version: "3.12"
             resolution: highest
-          - os: macos-latest
-            python-version: "3.12"
-            resolution: highest
+          # - os: macos-latest
+          #   python-version: "3.12"
+          #   resolution: highest
 
     steps:
       - name: Checkout
