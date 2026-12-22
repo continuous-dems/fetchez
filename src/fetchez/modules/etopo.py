@@ -225,6 +225,7 @@ class ETOPO(FetchModule):
                 f"DataType = '{self.datatype}'",
                 f"DataFormat = '{self.file_format}'",
             ],
+            return_features=True,
         )
 
         # 'bed' == 'surface' where no ice exists
@@ -240,9 +241,11 @@ class ETOPO(FetchModule):
                     f"DataType = '{fallback_type}'",
                     f"DataFormat = '{self.file_format}'",
                 ],
+                return_features=True,
             )
 
-        for item in results:
+        for feature in results:
+            item = feature.get("properties", {})
             self.add_entry_to_results(
                 url=item["DataLink"],
                 dst_fn=item["DataLink"].split("/")[-1],
@@ -250,6 +253,7 @@ class ETOPO(FetchModule):
                 agency="NOAA",
                 title=item["Name"],
                 license="Public Domain",
+                **fred.entry_geometry_fields(feature.get("geometry")),
             )
 
         return self

@@ -10,6 +10,9 @@ import pytest
 
 from fetchez import fred, spatial
 from fetchez.modules import (
+    charts,
+    copernicus,
+    etopo,
     usgs_ds487,
     usgs_ds702,
     usgs_ds781,
@@ -17,6 +20,7 @@ from fetchez.modules import (
     usgs_of2005_1170,
     usgs_of2014_1094,
     usgs_sim3324,
+    wsf,
 )
 from fetchez.spatial import Region
 
@@ -31,17 +35,21 @@ FOOTPRINT = {
 }
 
 MODULES = [
-    (usgs_ds487.USGS_DS487, "survey"),
-    (usgs_ds702.USGS_DS702, "survey"),
-    (usgs_ds781.USGS_DS781, "survey"),
-    (usgs_of1221.USGS_DS781, "survey"),
-    (usgs_of2005_1170.USGS_OF2005_1170, "cntr10m"),
-    (usgs_of2014_1094.USGS_OF2014_1094, "survey"),
-    (usgs_sim3324.USGS_SIM3324, "survey"),
+    (usgs_ds487.USGS_DS487, {"ID": "survey"}),
+    (usgs_ds702.USGS_DS702, {"ID": "survey"}),
+    (usgs_ds781.USGS_DS781, {"ID": "survey"}),
+    (usgs_of1221.USGS_DS781, {"ID": "survey"}),
+    (usgs_of2005_1170.USGS_OF2005_1170, {"ID": "cntr10m"}),
+    (usgs_of2014_1094.USGS_OF2014_1094, {"ID": "survey"}),
+    (usgs_sim3324.USGS_SIM3324, {"ID": "survey"}),
+    (etopo.ETOPO, {"Name": "tile", "DataType": "bed", "DataFormat": "gtif"}),
+    (copernicus.CopernicusDEM, {"DataType": "1", "Resolution": "30m"}),
+    (wsf.WSF, {"Name": "tile"}),
+    (charts.NOAACharts, {"Name": "chart", "DataType": "ENC"}),
 ]
 
 
-def _fake_fred(dataset_id):
+def _fake_fred(extra_props):
     """Stand-in for fred.FRED that holds one indexed dataset and never downloads."""
 
     class FakeFRED(fred.FRED):
@@ -52,10 +60,10 @@ def _fake_fred(dataset_id):
                     "type": "Feature",
                     "geometry": FOOTPRINT,
                     "properties": {
-                        "ID": dataset_id,
                         "DataSource": name,
                         "DataLink": "https://example.com/data/survey.zip",
                         "Info": "test survey",
+                        **extra_props,
                     },
                 }
             ]
@@ -63,9 +71,11 @@ def _fake_fred(dataset_id):
     return FakeFRED
 
 
-@pytest.mark.parametrize("module_cls, dataset_id", MODULES)
-def test_results_include_index_footprint(tmp_path, monkeypatch, module_cls, dataset_id):
-    monkeypatch.setattr(fred, "FRED", _fake_fred(dataset_id))
+@pytest.mark.parametrize("module_cls, extra_props", MODULES)
+def test_results_include_index_footprint(
+    tmp_path, monkeypatch, module_cls, extra_props
+):
+    monkeypatch.setattr(fred, "FRED", _fake_fred(extra_props))
 
     mod = module_cls(src_region=REGION, outdir=str(tmp_path))
     mod.run()

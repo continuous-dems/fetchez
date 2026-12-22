@@ -141,13 +141,16 @@ class NOAACharts(FetchModule):
         where_clause.append("DataType = 'ENC'")
 
         # Query FRED
-        results = self.fred.search(region=self.wgs_region, where=where_clause)
+        results = self.fred.search(
+            region=self.wgs_region, where=where_clause, return_features=True
+        )
 
         if not results:
             logger.info("No charts found in this region.")
             return
 
-        for item in results:
+        for feature in results:
+            item = feature.get("properties", {})
             url = item.get("DataLink")
             name = item.get("Name")
             c_type = item.get("DataType")
@@ -162,6 +165,7 @@ class NOAACharts(FetchModule):
                     title=name,
                     description=desc,
                     license="Public Domain",
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self

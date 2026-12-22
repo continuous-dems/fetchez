@@ -247,7 +247,10 @@ class CopernicusDEM(FetchModule):
 
         # Search FRED
         results = self.FRED.search(
-            region=self.wgs_region, where=search_where, layer="copernicus"
+            region=self.wgs_region,
+            where=search_where,
+            layer="copernicus",
+            return_features=True,
         )
 
         if not results:
@@ -260,7 +263,8 @@ class CopernicusDEM(FetchModule):
             disable=self.silent,
             leave=False,
         ) as pbar:
-            for surv in results:
+            for feature in results:
+                surv = feature.get("properties", {})
                 pbar.update()
 
                 links = surv.get("DataLink", "").split(",")
@@ -283,6 +287,7 @@ class CopernicusDEM(FetchModule):
                         srs="epsg:4326+3855",
                         source=f"Copernicus {dtype}",
                         info=surv.get("Info", ""),
+                        **fred.entry_geometry_fields(feature.get("geometry")),
                     )
 
         return self
