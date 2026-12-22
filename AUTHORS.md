@@ -17,3 +17,4 @@
 * Emre Öcel (@emreocell)
 * Si Wenpeng (@swpswpswp)
 * maoji-y (@maoji-y)
+* Shae Rosemary Limtiaco (@shaerlimtiaco)
