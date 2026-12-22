@@ -135,13 +135,14 @@ class WSF(FetchModule):
             return []
 
         # Query FRED
-        results = self.fred.search(region=self.wgs_region)
+        results = self.fred.search(region=self.wgs_region, return_features=True)
 
         if not results:
             logger.info("No WSF tiles found in this region.")
             return
 
-        for item in results:
+        for feature in results:
+            item = feature.get("properties", {})
             url = item.get("DataLink")
             name = item.get("Name")
 
@@ -153,6 +154,7 @@ class WSF(FetchModule):
                     agency="DLR",
                     title=name,
                     license="CC-BY 4.0",
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self
