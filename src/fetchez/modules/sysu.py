@@ -39,7 +39,7 @@ HEADERS = {
     help_text="Fetch SYSU_topo global bathymetry (Open Access).",
     product="Product ID. Currently only 'SYSU_topo' is supported.",
 )
-class Seanoe(FetchModule):
+class SYSU(FetchModule):
     name = "sysu"
     meta_category = "Bathymetry"
     meta_desc = "SYSU Global Gravity-Geological Bathymetry"
