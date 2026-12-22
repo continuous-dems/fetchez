@@ -232,7 +232,9 @@ class USGS_OF2005_1170(FetchModule):
         """Populate results by querying the FRED index against the requested region."""
 
         # Search the local FRED geojson for intersecting datasets
-        results = self.FRED.search(region=self.wgs_region, layer=self.name)
+        results = self.FRED.search(
+            region=self.wgs_region, layer=self.name, return_features=True
+        )
 
         if not results:
             logger.info(
@@ -241,7 +243,8 @@ class USGS_OF2005_1170(FetchModule):
             return self
 
         # Filter against the requested datatype categories
-        for surv in results:
+        for feature in results:
+            surv = feature.get("properties", {})
             dataset_id = surv.get("ID")
 
             # Skip if user specified a specific dataset and this isn't it,
@@ -265,6 +268,7 @@ class USGS_OF2005_1170(FetchModule):
                     vdatum="MSL",
                     hdatum="NAD83 / UTM Zone 10N",
                     info=surv.get("Info"),
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self

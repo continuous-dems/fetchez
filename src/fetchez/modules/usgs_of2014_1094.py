@@ -202,7 +202,9 @@ class USGS_OF2014_1094(FetchModule):
     def run(self):
         """Populate results by querying the FRED index against the requested region."""
 
-        results = self.FRED.search(region=self.wgs_region, layer=self.name)
+        results = self.FRED.search(
+            region=self.wgs_region, layer=self.name, return_features=True
+        )
 
         if not results:
             logger.info(
@@ -210,7 +212,8 @@ class USGS_OF2014_1094(FetchModule):
             )
             return self
 
-        for surv in results:
+        for feature in results:
+            surv = feature.get("properties", {})
             data_link = surv.get("DataLink")
             dataset_id = surv.get("ID")
             data_type = surv.get("DataType", "raster")
@@ -232,6 +235,7 @@ class USGS_OF2014_1094(FetchModule):
                     vdatum="MLLW / NAVD88",
                     hdatum="WGS84 / NAD83",
                     info=surv.get("Info"),
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self
