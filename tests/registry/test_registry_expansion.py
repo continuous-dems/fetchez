@@ -474,3 +474,29 @@ def test_unknown_bundle_name_is_treated_as_module_name(monkeypatch):
     expanded = BundleRegistry.expand_modules(["tnm"])
 
     assert expanded == [{"module": "tnm"}]
+
+
+def test_unknown_bundle_or_recipe_logs_warning(monkeypatch, caplog):
+    """A missing bundle/recipe target should warn instead of silently vanishing."""
+
+    known = {"modules": [{"module": "copernicus"}]}
+    monkeypatch.setattr(
+        BundleRegistry, "get_yaml", lambda x: known if x == "known-bundle" else None
+    )
+    monkeypatch.setattr(RecipeRegistry, "get_yaml", lambda x: None)
+
+    with caplog.at_level("WARNING", logger="fetchez.registry"):
+        expanded = BundleRegistry._expand_modules(
+            [
+                {"bundle": "known-bundle"},
+                {"bundle": "no-such-bundle"},
+                {"recipe": "no-such-recipe"},
+            ]
+        )
+
+    # The known bundle still expands; the missing ones add nothing.
+    assert [m["module"] for m in expanded] == ["copernicus"]
+
+    messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("Unknown bundle 'no-such-bundle'" in m for m in messages)
+    assert any("Unknown recipe 'no-such-recipe'" in m for m in messages)
