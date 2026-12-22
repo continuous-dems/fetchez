@@ -1,0 +1,13 @@
+name: nhd-river-network
+description: NHDPlus HR river flowlines and areas
+
+modules:
+  - id: nhd_flowlines
+    module: nhd
+    args:
+      layer: flowlines
+
+  - id: nhd_areas
+    module: nhd
+    args:
+      layer: areas

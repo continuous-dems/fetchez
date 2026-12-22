@@ -567,3 +567,27 @@ class ArtifactBuild:
         self.bundle = ArtifactBundle(destination, receipt)
 
         return self.bundle
+
+
+def artifact_owner(component) -> str | None:
+    """Resolve the execution owner of an artifact-producing component.
+
+    Prefer the component's recipe instance identity, falling back to
+    its registered name for components instantiated outside a recipe.
+
+    Ownership identifies the producing component within an execution,
+    not the semantic identity or filesystem ownership of an artifact.
+    """
+    if component is None:
+        return None
+
+    if isinstance(component, str):
+        return component or None
+
+    for attribute in ("instance_id", "name"):
+        value = getattr(component, attribute, None)
+
+        if value is not None and str(value).strip():
+            return str(value)
+
+    return None
