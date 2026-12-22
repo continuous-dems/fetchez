@@ -301,7 +301,9 @@ class USGS_DS702(FetchModule):
 
     def run(self):
         """Return DS702 bathymetry archives intersecting the requested region."""
-        results = self.FRED.search(region=self.wgs_region, layer=self.name)
+        results = self.FRED.search(
+            region=self.wgs_region, layer=self.name, return_features=True
+        )
 
         if not results:
             logger.info(
@@ -310,7 +312,8 @@ class USGS_DS702(FetchModule):
             )
             return self
 
-        for surv in results:
+        for feature in results:
+            surv = feature.get("properties", {})
             datatype = str(surv.get("DataType", "")).lower()
 
             if self.datatype not in ("all", datatype):
@@ -328,6 +331,7 @@ class USGS_DS702(FetchModule):
                 hdatum="NAD83 / UTM zone 11N",
                 vdatum="NAVD88",
                 info=surv.get("Info", ""),
+                **fred.entry_geometry_fields(feature.get("geometry")),
             )
 
         return self

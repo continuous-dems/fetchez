@@ -189,13 +189,16 @@ class USGS_DS781(FetchModule):
             self.FRED.save()
 
     def run(self):
-        results = self.FRED.search(region=self.wgs_region, layer=self.name)
+        results = self.FRED.search(
+            region=self.wgs_region, layer=self.name, return_features=True
+        )
 
         if not results:
             logger.info("No matching USGS DS 1221 datasets found for this region.")
             return self
 
-        for surv in results:
+        for feature in results:
+            surv = feature.get("properties", {})
             data_link = surv.get("DataLink")
             data_type = surv.get("DataType")
             if self.datatype is not None:
@@ -207,6 +210,7 @@ class USGS_DS781(FetchModule):
                     dst_fn=data_link.split("/")[-1],
                     data_type=surv.get("DataType", "gridded"),
                     info=surv.get("Info", ""),
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self

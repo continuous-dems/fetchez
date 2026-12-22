@@ -104,13 +104,16 @@ class USGS_DS781(FetchModule):
             self.FRED.save()
 
     def run(self):
-        results = self.FRED.search(region=self.wgs_region, layer=self.name)
+        results = self.FRED.search(
+            region=self.wgs_region, layer=self.name, return_features=True
+        )
 
         if not results:
             logger.info("No matching USGS DS 781 datasets found for this region.")
             return self
 
-        for surv in results:
+        for feature in results:
+            surv = feature.get("properties", {})
             data_link = surv.get("DataLink")
             if data_link:
                 self.add_entry_to_results(
@@ -118,6 +121,7 @@ class USGS_DS781(FetchModule):
                     dst_fn=data_link.split("/")[-1],
                     data_type=surv.get("DataType", "raster"),
                     info=surv.get("Info", ""),
+                    **fred.entry_geometry_fields(feature.get("geometry")),
                 )
 
         return self
