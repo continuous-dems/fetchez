@@ -1302,6 +1302,12 @@ class BundleRegistry(YamlRegistry):
                     for child_mod in child_expanded:
                         sig = cls.get_module_signature(child_mod)
                         expanded_dict[sig] = child_mod
+                else:
+                    kind = "bundle" if mod_dict.get("bundle") else "recipe"
+                    logger.warning(
+                        f"Unknown {kind} '{target}': no bundle or recipe with that "
+                        "name is registered, so it adds no modules."
+                    )
 
             elif "module" in mod_dict:
                 sig = cls.get_module_signature(mod_dict)
