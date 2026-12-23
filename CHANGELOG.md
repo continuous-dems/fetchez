@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional bounded LRU block caching and temporary redirect caching for `HttpFile`, enabling efficient random-access reads of large remote resources.
+- Transparent renewal of expired redirected download URLs.
+- Remote resource consistency validation, configurable retries and timeouts, cancellation support, and transport/cache statistics for `HttpFile`.
+- HTTP range-access regression tests, including ZIP and optional HDF5 interoperability tests.
+
+### Changed
+
+- Expanded `HttpFile` into a more complete, seekable Python binary file interface suitable for remote archive inspection and scientific dataset access.
+- Replaced HEAD-based remote file-size detection with validated byte-range GET requests for improved server compatibility.
+- Improved HTTP response validation, session lifecycle management, and resource cleanup without introducing additional mandatory dependencies.
+
 ## [0.14.1 - 12-22-26]
 
 ### Added
