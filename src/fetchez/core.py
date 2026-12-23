@@ -28,10 +28,12 @@ from pathlib import Path
 from tqdm.auto import tqdm
 import urllib.parse
 from urllib.error import HTTPError
+import urllib3.exceptions
 from urllib.request import Request, build_opener, HTTPCookieProcessor, url2pathname
 from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass, field
 import concurrent.futures
+import operator
 
 import requests
 import lxml.etree
@@ -120,6 +122,10 @@ class FetchRetryExhausted(FetchError):
 
 class RecursivePipelineError(PipelineExecutionError):
     """A pipeline attempted to invoke itself recursively."""
+
+
+class RemoteResourceChanged(FetchError):
+    """A remote resource changed during random-access reading."""
 
 
 # =============================================================================
@@ -631,87 +637,561 @@ def gdal_vsi_path(url: str, *, streaming: bool = False) -> str:
     return url
 
 
+class _RetryableRangeError(Exception):
+    """A transient failure acquiring an HTTP byte range."""
+
+    def __init__(self, status, retry_after=None):
+        self.status = status
+        self.retry_after = retry_after
+
+        super().__init__(f"Transient HTTP {status} acquiring byte range")
+
+
 class HttpFile(io.IOBase):
     """A file-like object backed by an HTTP URL.
 
     Translates read() calls into HTTP Range requests to fetch only needed bytes.
     """
 
-    def __init__(self, url, session=None, callback=None):
+    def __init__(
+        self,
+        url,
+        session=None,
+        callback=None,
+        *,
+        cache_redirects=False,
+        block_size=16 * 1024,
+        cache_size=0,
+        timeout=10,
+        read_timeout=60,
+        tries=3,
+        cancel_event=None,
+    ):
         self.url = url
-        self.session = session or requests.Session()
+        self._resolved_url = None
+        self._validator_url = None
+        self.cache_redirects = cache_redirects
+        self.timeout = timeout
+        self.read_timeout = read_timeout
+        self.tries = tries
+        self.cancel_event = cancel_event
+
+        self.stats = {
+            "range_requests": 0,
+            "http_requests": 0,
+            "bytes_received": 0,
+            "bytes_returned": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_evictions": 0,
+            "redirects": 0,
+            "redirect_refreshes": 0,
+            "retries": 0,
+        }
+
+        self._owns_session = session is None
+        self.session = session if session is not None else requests.Session()
+
+        if self._owns_session:
+            self.session.headers.update(R_HEADERS)
+
         self.callback = callback
         self.offset = 0
-        self.size = self._get_size()
+
+        if block_size <= 0:
+            raise ValueError("block_size must be positive")
+
+        if cache_size < 0:
+            raise ValueError("cache_size cannot be negative")
+
+        self.block_size = block_size
+        self.cache_size = cache_size
+
+        self._blocks = collections.OrderedDict()
+        self._cached_bytes = 0
+
+        self._etag = None
+        self._last_modified = None
+        self._invalidated = False
+
+        try:
+            self.size = self._get_size()
+        except Exception:
+            if self._owns_session:
+                self.session.close()
+            raise
+
+    @staticmethod
+    def _origin(url):
+        parsed = urllib.parse.urlsplit(url)
+
+        port = parsed.port
+        if port is None:
+            port = {"http": 80, "https": 443}.get(parsed.scheme.lower())
+
+        return (
+            parsed.scheme.lower(),
+            parsed.hostname,
+            port,
+        )
+
+    def _invalidate_resource(self, message):
+        """Prevent further reads from an inconsistent resource."""
+
+        self._invalidated = True
+
+        self._blocks.clear()
+        self._cached_bytes = 0
+        self._resolved_url = None
+
+        raise RemoteResourceChanged(message)
+
+    def _validate_resource(self, response, *, initial=False):
+        """Check that the remote representation remains consistent."""
+
+        etag = response.headers.get("ETag")
+        last_modified = response.headers.get("Last-Modified")
+
+        if initial:
+            self._etag = etag
+            self._last_modified = last_modified
+            self._validator_url = response.url
+            return
+
+        if self._etag is not None and etag is not None:
+            if etag != self._etag:
+                self._invalidate_resource("Remote resource ETag changed during access")
+
+        if (
+            self._last_modified is not None
+            and last_modified is not None
+            and last_modified != self._last_modified
+        ):
+            self._invalidate_resource(
+                "Remote resource modification time changed during access"
+            )
+
+    def _check_valid(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+
+        if self._invalidated:
+            raise RemoteResourceChanged("Remote resource changed; reopen the file")
+
+    def _check_cancelled(self):
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise FetchCancelled("Remote file read cancelled")
+
+    def _get_block(self, block_index):
+        """Return an aligned block of remote file bytes."""
+
+        if block_index in self._blocks:
+            self.stats["cache_hits"] += 1
+            self._blocks.move_to_end(block_index)
+            return self._blocks[block_index]
+
+        self.stats["cache_misses"] += 1
+
+        start = block_index * self.block_size
+        end = min(
+            start + self.block_size - 1,
+            self.size - 1,
+        )
+
+        data, _ = self._read_range(
+            start,
+            end,
+            expected_total=self.size,
+        )
+
+        if len(data) <= self.cache_size:
+            while self._blocks and self._cached_bytes + len(data) > self.cache_size:
+                _, evicted = self._blocks.popitem(last=False)
+                self._cached_bytes -= len(evicted)
+                self.stats["cache_evictions"] += 1
+
+            self._blocks[block_index] = data
+            self._cached_bytes += len(data)
+
+        return data
+
+    def _read_cached(self, start, end):
+        """Read an inclusive byte range using cached blocks."""
+
+        first_block = start // self.block_size
+        last_block = end // self.block_size
+
+        parts = []
+
+        for block_index in range(first_block, last_block + 1):
+            block = self._get_block(block_index)
+            block_start = block_index * self.block_size
+
+            local_start = max(0, start - block_start)
+            local_end = min(
+                len(block),
+                end - block_start + 1,
+            )
+
+            parts.append(block[local_start:local_end])
+
+        return b"".join(parts)
+
+    def _read_body(self, response, expected_size):
+        """Read and validate a range response body."""
+
+        data = bytearray()
+        remaining = expected_size + 1
+
+        while remaining > 0:
+            self._check_cancelled()
+
+            chunk = response.raw.read(
+                min(remaining, 256 * 1024),
+                decode_content=False,
+            )
+
+            if not chunk:
+                break
+
+            data.extend(chunk)
+            remaining -= len(chunk)
+
+        self._check_cancelled()
+
+        if len(data) != expected_size:
+            raise IncompleteDownloadError(
+                f"Expected {expected_size} bytes, received {len(data)}"
+            )
+
+        return bytes(data)
+
+    def _read_range(self, start, end, *, expected_total=None):
+        """Acquire an exact range with bounded transient retries."""
+
+        self._check_valid()
+
+        for attempt in range(1, self.tries + 1):
+            self._check_cancelled()
+
+            retry_after = None
+
+            try:
+                return self._read_range_once(
+                    start,
+                    end,
+                    expected_total=expected_total,
+                )
+
+            except _RetryableRangeError as exc:
+                reason = f"HTTP {exc.status}"
+                retry_after = exc.retry_after
+
+            except (
+                requests.exceptions.SSLError,
+                requests.exceptions.ProxyError,
+                *_PERMANENT_REQUEST_ERRORS,
+            ) as exc:
+                raise FetchError(
+                    f"Remote range request failed: {type(exc).__name__}"
+                ) from None
+
+            except (
+                requests.ConnectionError,
+                requests.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+                urllib3.exceptions.ReadTimeoutError,
+                urllib3.exceptions.ProtocolError,
+                urllib3.exceptions.IncompleteRead,
+                IncompleteDownloadError,
+            ) as exc:
+                reason = type(exc).__name__
+
+            except requests.RequestException as exc:
+                raise FetchError(
+                    f"Remote range request failed: {type(exc).__name__}"
+                ) from None
+
+            self._check_cancelled()
+
+            if attempt == self.tries:
+                raise FetchError(
+                    f"Remote byte range {start}-{end} failed "
+                    f"after {attempt} attempts: {reason}"
+                )
+
+            delay = random.uniform(
+                0,
+                min(RETRY_BACKOFF_CAP, 2**attempt),
+            )
+
+            if retry_after and retry_after.isdigit():
+                delay = min(int(retry_after), 120)
+
+            self.stats["retries"] += 1
+
+            logger.debug(
+                "HttpFile range %d-%d failed (%s); retrying attempt %d/%d",
+                start,
+                end,
+                reason,
+                attempt + 1,
+                self.tries,
+            )
+
+            if self.cancel_event is not None:
+                if self.cancel_event.wait(delay):
+                    raise FetchCancelled("Remote file read cancelled")
+            else:
+                time.sleep(delay)
+
+    def _read_range_once(self, start, end, *, expected_total=None):
+        """Read an exact inclusive byte range from the remote file.
+
+        A stale cached redirect may be refreshed once through
+        the original resource URL.
+        """
+
+        self._check_valid()
+
+        headers = {
+            "Range": f"bytes={start}-{end}",
+            "Accept-Encoding": "identity",
+        }
+        if (
+            self.url == self._validator_url
+            and self._etag
+            and not self._etag.startswith("W/")
+        ):
+            headers["If-Match"] = self._etag
+
+        requested_size = end - start + 1
+
+        # Try the cached endpoint first, if enabled.
+        urls = [self.url]
+
+        if self.cache_redirects and self._resolved_url:
+            if self._resolved_url != self.url:
+                urls.insert(0, self._resolved_url)
+
+        for index, url in enumerate(urls):
+            using_cached = index < len(urls) - 1
+            self._check_cancelled()
+
+            with self.session.get(
+                url,
+                headers=headers,
+                allow_redirects=True,
+                timeout=(self.timeout, self.read_timeout),
+                stream=True,
+            ) as response:
+                self.stats["range_requests"] += 1
+                self.stats["http_requests"] += 1 + len(response.history)
+                self.stats["redirects"] += len(response.history)
+
+                if _is_transient(response.status_code):
+                    raise _RetryableRangeError(
+                        response.status_code,
+                        response.headers.get("Retry-After"),
+                    )
+
+                # Recover once from stale redirect authorization.
+                if using_cached and response.status_code in (401, 403):
+                    self._resolved_url = None
+                    self.stats["redirect_refreshes"] += 1
+
+                    logger.debug(
+                        "HttpFile cached redirect rejected; resolving original URL"
+                    )
+
+                    continue
+
+                if response.status_code == 412 and "If-Match" in headers:
+                    self._invalidate_resource(
+                        "Remote resource no longer matches its original ETag"
+                    )
+
+                if response.status_code >= 400:
+                    # Do not expose temporary signed URLs.
+                    raise FetchError(
+                        f"HTTP {response.status_code} requesting remote byte range"
+                    )
+
+                if response.status_code != 206:
+                    raise OSError("HTTP server did not honor requested byte range")
+
+                encoding = response.headers.get("Content-Encoding", "identity").lower()
+
+                if encoding != "identity":
+                    raise OSError("HTTP server returned an encoded byte range")
+
+                total = validate_content_range(
+                    response,
+                    expected_start=start,
+                )
+
+                self._validate_resource(
+                    response,
+                    initial=expected_total is None,
+                )
+
+                self._validated_url = response.url
+
+                if expected_total is not None and total != expected_total:
+                    self._invalidate_resource("Remote file size changed during access")
+
+                expected = f"bytes {start}-{end}/{total}"
+
+                if response.headers.get("Content-Range") != expected:
+                    raise OSError("HTTP server returned an unexpected byte range")
+
+                data = self._read_body(response, requested_size)
+                # data = response.raw.read(
+                #     requested_size + 1,
+                #     decode_content=False,
+                # )
+
+                if self.callback:
+                    self.callback(len(data))
+
+                self.stats["bytes_received"] += len(data)
+
+                # Cache only after successful validation.
+                if self.cache_redirects:
+                    self._resolved_url = response.url
+
+                return data, total
+
+        raise FetchError("Unable to acquire remote byte range")
 
     def _get_size(self):
-        with self.session.head(
-            self.url, headers={"Accept-Encoding": "identity"}, timeout=(10, 60)
-        ) as resp:
-            resp.raise_for_status()
-            if "Content-Length" not in resp.headers:
-                raise OSError("HTTP file has no Content-Length")
-            return int(resp.headers["Content-Length"])
+        """Determine remote file size and verify range support."""
 
-    def seek(self, offset, whence=io.SEEK_SET):
-        if whence == io.SEEK_SET:
-            self.offset = offset
-        elif whence == io.SEEK_CUR:
-            self.offset += offset
-        elif whence == io.SEEK_END:
-            self.offset = self.size + offset
-        return self.offset
+        _, total = self._read_range(0, 0)
+        return total
+
+    def readable(self):
+        self._check_valid()
+        return True
+
+    def seekable(self):
+        self._check_valid()
+        return True
+
+    def writable(self):
+        self._check_valid()
+        return False
 
     def tell(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+
+        return self.offset
+
+    def readinto(self, buffer):
+        view = memoryview(buffer).cast("B")
+
+        if view.readonly:
+            raise TypeError("readinto requires a writable buffer")
+
+        data = self.read(view.nbytes)
+
+        n = len(data)
+        view[:n] = data
+
+        return n
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+
+        offset = operator.index(offset)
+        whence = operator.index(whence)
+
+        if whence == io.SEEK_SET:
+            position = offset
+        elif whence == io.SEEK_CUR:
+            position = self.offset + offset
+        elif whence == io.SEEK_END:
+            position = self.size + offset
+        else:
+            raise ValueError(f"Invalid whence: {whence}")
+
+        if position < 0:
+            raise ValueError("Negative seek position")
+
+        self.offset = position
         return self.offset
 
     def read(self, size=-1):
-        if size == -1:
+        if self.closed:
+            raise ValueError("I/O operation on closed file")
+
+        self._check_valid()
+        self._check_cancelled()
+
+        size = -1 if size is None else operator.index(size)
+
+        if size is None or size < 0:
             end = self.size - 1
         else:
-            end = self.offset + size - 1
-
-        if end >= self.size:
-            end = self.size - 1
+            end = min(
+                self.offset + size - 1,
+                self.size - 1,
+            )
 
         if self.offset > end:
             return b""
 
-        # Fetch ONLY the specific bytes requested
-        headers = {
-            "Range": f"bytes={self.offset}-{end}",
-            "Accept-Encoding": "identity",
-        }
-        with self.session.get(
-            self.url, headers=headers, timeout=(10, 60), stream=True
-        ) as response:
-            response.raise_for_status()
-            expected = f"bytes {self.offset}-{end}/{self.size}"
-            if (
-                response.status_code != 206
-                or response.headers.get("Content-Range") != expected
-            ):
-                raise OSError("HTTP server did not honor the requested byte range")
-            if (
-                response.headers.get("Content-Encoding", "identity").lower()
-                != "identity"
-            ):
-                raise OSError("HTTP server returned an encoded byte range")
-            requested_size = end - self.offset + 1
-            data = response.raw.read(requested_size + 1, decode_content=False)
-            if len(data) != requested_size:
-                raise OSError("HTTP server returned an unexpected byte-range length")
+        requested_size = end - self.offset + 1
 
-        if self.callback:
-            self.callback(len(data))
+        if self.cache_size >= self.block_size and requested_size <= self.block_size:
+            data = self._read_cached(self.offset, end)
+        else:
+            data, _ = self._read_range(
+                self.offset,
+                end,
+                expected_total=self.size,
+            )
+        # if (
+        #     self.cache_size > 0
+        #     and requested_size <= self.block_size
+        # ):
+        #     data = self._read_cached(self.offset, end)
+
+        # else:
+        #     data, _ = self._read_range(
+        #         self.offset,
+        #         end,
+        #         expected_total=self.size,
+        #     )
 
         self.offset += len(data)
+        self.stats["bytes_returned"] += len(data)
+
         return data
+
+    def close(self):
+        if not self.closed:
+            try:
+                if self._owns_session:
+                    self.session.close()
+            finally:
+                self._owns_session = False
+                self.session = None
+
+                self._blocks = collections.OrderedDict()
+                self._cached_bytes = 0
+                self._resolved_url = None
+
+                super().close()
 
 
 # =============================================================================
 # Fetch
 # =============================================================================
+
+
 class fetchezSession(requests.Session):
     def __init__(self, rauth=None, rheaders=None, **kwargs):
         self.rauth = rauth

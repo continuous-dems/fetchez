@@ -37,7 +37,18 @@ class RemoteArchiveFootprintHook(FetchHook):
 
     def _read_features(self, url, session):
         with TemporaryDirectory(prefix="fetchez-footprint-") as directory:
-            with HttpFile(url, session=session) as remote:
+            with HttpFile(
+                url,
+                session=session,
+                block_size=16 * 1024,
+                cache_size=2 * 1024**2,
+                cancel_event=(
+                    self.context.execution.cancel_event
+                    if self.context is not None
+                    else None
+                ),
+            ) as remote:
+                # with HttpFile(url, session=session) as remote:
                 with zipfile.ZipFile(remote) as archive:
                     names = archive.namelist()
                     layers = [name for name in names if name.lower().endswith(".shp")]
