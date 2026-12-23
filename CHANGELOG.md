@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1 - 12-22-26]
+
+### Added
+- Add `artifact_owner` (from globato) to `fetchez.artifacts`
+- Add `nhd` module as a standalone module to fetch NHD data from `tnm`
+- Add `nhd-river-network` bundle to fetch nhd flow-lines and areas in a single bundle (for use with river-bathy processing, etc).
+- Add `cleanup_tmp` hook (from globato) as a standard module.
+- Add a logger warning when requesting an un-registered bundle.
+
+### Changed
+- Attach station geometry to the entries in `uhslc` and `psml`
+- Carry FRED index footprints into result entries as `geometry` in all FRED backed modules.
+- Updated the one test reference in `tests/modules/test_fred_entry_geometry.py`
+
+### Fixed
+- Updated conflicting module names, `usgs_of1221.USGS_DS781` -> `USGS_OF1221` and `sysu.Seanoe` -> `SYSU`
+
+
 ## [0.14.1 - 12-21-26]
 ### Added
 - Introduce `fetchez.artifacts` for shared artifact registration, completion receipts, integrity verification, temporary workspaces and persistent caching.
