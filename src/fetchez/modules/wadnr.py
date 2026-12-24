@@ -152,34 +152,22 @@ class WADNR(FetchModule):
                 "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]],
             }
 
+            # The portal's /download endpoint streams the zip directly (it no
+            # longer returns a JSON body with a "url"), and it refuses requests
+            # that combine format=json with geojson. Clipping with geojson still
+            # works, so the download URL itself is the entry URL.
             params = {
-                "ids": valid_id,  # Can be list, here we do one by one
-                "format": "json",
+                "ids": valid_id,
                 "geojson": json.dumps(geojson_poly),
             }
-
-            dl_req_url = f"{WA_DNR_DOWNLOAD_URL}?{urlencode(params)}"
-
-            try:
-                r = core.Fetch(dl_req_url).fetch_req()
-                if r and r.status_code == 200:
-                    try:
-                        resp_json = r.json()
-                        final_url = resp_json.get("url")
-                    except Exception:
-                        final_url = r.url  # If it was a redirect
-
-                    if final_url:
-                        self.add_entry_to_results(
-                            url=final_url,
-                            dst_fn=f"wa_dnr_{valid_id}_{name.replace(' ', '_')}.zip",
-                            data_type="lidar",
-                            agency="WA DNR",
-                            title=name,
-                        )
-                        matches += 1
-            except Exception as e:
-                logger.warning(f"Failed to resolve download for {name}: {e}")
+            self.add_entry_to_results(
+                url=f"{WA_DNR_DOWNLOAD_URL}?{urlencode(params)}",
+                dst_fn=f"wa_dnr_{valid_id}_{name.replace(' ', '_')}.zip",
+                data_type="lidar",
+                agency="WA DNR",
+                title=name,
+            )
+            matches += 1
 
         logger.info(f"Found {matches} WA DNR projects.")
         return self
