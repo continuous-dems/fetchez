@@ -235,7 +235,7 @@ def subset_hdf5(
     if width * height > max_cells:
         raise ValueError("Subset exceeds max_cells; request a smaller region")
 
-    for prev, nxt in zip(segments, segments[1:], strict=True):
+    for prev, nxt in zip(segments, segments[1:], strict=False):
         if not math.isclose(
             prev[2] + (prev[1] - prev[0]) * dx, nxt[2], abs_tol=dx * 1e-4, rel_tol=0
         ):
