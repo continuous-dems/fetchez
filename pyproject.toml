@@ -40,7 +40,7 @@ dependencies = [
 keywords = ["Geospatial"]
 
 [project.optional-dependencies]
-raster = ["rasterio"]
+raster = ["rasterio", "h5py"]
 aws = ["boto3"]
 bing = ["mercantile"]
 earthdata = ["earthaccess>=0.9.0"]
@@ -145,6 +145,7 @@ module = [
     "fsspec.*",
     "affine",
     "sliderule",
+    "h5py.*",
 ]
 ignore_missing_imports = true
 # disable_error_code = ["import-not-found"]
