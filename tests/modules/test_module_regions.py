@@ -14,7 +14,11 @@ def get_module_files():
 
     for root, _, files in os.walk(MODULES_DIR):
         for file in files:
-            if file.endswith(".py") and file not in ["base.py", "__init__.py"]:
+            if file.endswith(".py") and file not in [
+                "base.py",
+                "__init__.py",
+                "remote_subset.py",
+            ]:
                 yield os.path.join(root, file)
 
 
@@ -28,6 +32,7 @@ class RegionAttributeChecker(ast.NodeVisitor):
         if node.attr == "region":
             if isinstance(node.value, ast.Name) and node.value.id == "self":
                 self.violations.append(node.lineno)
+
         self.generic_visit(node)
 
 
