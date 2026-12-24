@@ -23,7 +23,7 @@ Not every registered module has a dedicated documentation page. Use the `fetchez
 | Kind | What it is | When to use it |
 |------|------------|----------------|
 | **Provider modules** | Named modules that encode provider-specific behaviour for a known dataset | A module already exists for your dataset |
-| **Generic modules** | Configurable interfaces for whole classes of service | You need a new source and don't want to write Python |
+| **Generic modules** | Configurable interfaces for whole classes of service or acquisition mechanism | You need a new source and don't want to write Python |
 
 Both kinds behave identically once registered: they appear in `fetchez modules list`, accept arguments, and can be chained with hooks.
 
@@ -39,6 +39,7 @@ These modules cover most "new dataset" situations without requiring new code:
 | [**`rest_api`**](/modules/rest_api.md) | REST/JSON APIs, search responses, pagination, and discovered asset URLs |
 | [**`stac`**](/modules/stac.md) | Spatial and temporal asset catalogs, including imagery, elevation, lidar, and other cloud datasets |
 | [**`thredds`**](/modules/thredds.md) | Scientific THREDDS catalogs and services including HTTPServer, NCSS, WCS, and OPeNDAP |
+| [**`remote_subset`**](/modules/remote_subset.md) | Spatial subsets of static remote HDF5/NetCDF4 grids and GDAL-readable rasters, without an explicit full-file download |
 
 `fred_local` includes usable WGS 84 feature geometry from its index in
 discovery entries. The `inventory` hook can export that geometry during a
