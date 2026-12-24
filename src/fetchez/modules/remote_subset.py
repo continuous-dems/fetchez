@@ -50,6 +50,8 @@ class RemoteSubset(FetchModule):
     meta_category = "Generic"
     meta_desc = "Acquire geographic subsets of static remote scientific grids."
     meta_tags = ["raster", "netcdf", "hdf5", "subset"]
+    meta_resolution = "Variable"
+    meta_license = "Varies"
     cache_discovery = False
 
     def __init__(
