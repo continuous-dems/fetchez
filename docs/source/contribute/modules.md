@@ -154,4 +154,12 @@ Fetchez aims to keep its core footprint small. If your new module or plugin requ
 	```
 
 
+## Module Tests
+
+Module tests should use mocked or synthetic responses wherever possible to ensure the standard test suite remains fast, reproducible, and independent of external services.
+
+Tests requiring access to live data providers must be decorated with `@pytest.mark.health`. These tests are automatically skipped during normal test execution and can be explicitly enabled with `pytest -m health`.
+
+Health checks should minimize network traffic and server-side processing, preferably inspecting response headers, small byte ranges, or limited catalog responses rather than downloading complete datasets.
+
 > See [Entry Points](entry_points.md) for more information about registering your modules.
