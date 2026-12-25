@@ -5,49 +5,63 @@
 fetchez.modules.wadnr
 ~~~~~~~~~~~~~~~~~~~~~
 
-Fetch LiDAR data from the Washington State Department of Natural Resources (WA DNR).
+Fetch LiDAR products from the Washington State DNR LiDAR Portal.
 
 :copyright: (c) 2010 - 2026 Regents of the University of Colorado
-:license: MIT, see LICENSE for more details.
+:license: MIT, see LICENSE for details.
 """
 
+import hashlib
 import json
-import math
 import logging
-from typing import Optional
-from urllib.parse import urlencode
-from fetchez import core
+import math
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from fetchez import cli, core, spatial
 from fetchez.modules import FetchModule
-from fetchez import cli
 
 logger = logging.getLogger(__name__)
 
 WA_DNR_BASE = "https://lidarportal.dnr.wa.gov"
+WA_DNR_PROJECT_URL = f"{WA_DNR_BASE}/project"
 WA_DNR_DOWNLOAD_URL = f"{WA_DNR_BASE}/download"
-WA_DNR_REST_URL = f"{WA_DNR_BASE}/arcgis/rest/services/lidar/wadnr_hillshade/MapServer"
-WA_DNR_LAYERS_URL = f"{WA_DNR_REST_URL}/layers?f=pjson"
+HEADERS = {**core.R_HEADERS, "Referer": f"{WA_DNR_BASE}/"}
 
 
-def mercator_to_latlon(x, y):
-    """Convert Web Mercator (EPSG:3857) to WGS84 (EPSG:4326).
-    Simple math implementation to avoid heavy dependencies like pyproj.
-    """
-
-    lon = (x / 20037508.34) * 180
-    lat = (y / 20037508.34) * 180
-    lat = 180 / math.pi * (2 * math.atan(math.exp(lat * math.pi / 180)) - math.pi / 2)
-    return (lon, lat)
+def _polygon(region):
+    w, e, s, n = region.w, region.e, region.s, region.n
+    return {
+        "type": "Polygon",
+        "coordinates": [[[w, s], [w, n], [e, n], [e, s], [w, s]]],
+    }
 
 
-# =============================================================================
-# WADNR Module
-# =============================================================================
+def _dataset_region(dataset):
+    bounds = tuple(float(dataset[key]) for key in ("XMin", "XMax", "YMin", "YMax"))
+    w, e, s, n = bounds
+    if not all(math.isfinite(v) for v in bounds) or not (
+        -180 <= w < e <= 180 and -90 <= s < n <= 90
+    ):
+        raise ValueError(f"Invalid geographic bounds: {bounds}")
+    return spatial.Region(*bounds, srs="EPSG:4326")
+
+
 @cli.cli_opts(
     help_text="Washington State DNR LiDAR",
     filter="Filter projects by name (case-insensitive substring).",
-    project_id="Filter by specific Project ID (integer).",
+    project_id="Filter by catalog project ID (integer).",
+    dataset_id="Filter by downloadable dataset ID (integer).",
+    product="Dataset name (DTM, DSM, Point Cloud, etc.; 'all' for all products).",
 )
 class WADNR(FetchModule):
+    """Discover portal datasets and download clipped ZIP archives.
+
+    By default select bare-earth DTM products. An explicit dataset_id selects
+    that dataset regardless of product. Bounds are catalog envelopes, not
+    exact survey footprints.
+    """
+
     name = "wadnr"
     meta_category = "Topography"
     meta_desc = "Washington State DNR LiDAR"
@@ -56,123 +70,179 @@ class WADNR(FetchModule):
     meta_region = "Washington State"
     meta_resolution = "High-Res LiDAR"
     meta_license = "Public Domain"
-    meta_urls = {"home": "https://lidarportal.dnr.wa.gov/"}
-
-    """Fetch LiDAR data from the Washington State DNR Portal.
-
-    This module queries the WA DNR ArcGIS MapServer to find projects
-    intersecting the requested region. It then generates download requests
-    for the associated LiDAR point clouds (or derived products).
-
-    References:
-      - https://lidarportal.dnr.wa.gov/
-    """
+    meta_urls = {"home": WA_DNR_BASE + "/", "catalog": WA_DNR_PROJECT_URL}
 
     def __init__(
-        self, filter: Optional[str] = None, project_id: Optional[str] = None, **kwargs
+        self, filter=None, project_id=None, dataset_id=None, product="DTM", **kwargs
     ):
-        super().__init__(name="wadnr", **kwargs)
-        self.name_filter = filter.lower() if filter else None
-        self.project_id = int(project_id) if project_id else None
+        super().__init__(**kwargs)
+        self.name_filter = filter.casefold() if filter else None
+        self.project_id = int(project_id) if project_id is not None else None
+        self.dataset_id = int(dataset_id) if dataset_id is not None else None
+        self.product = product.strip().casefold()
+        if not self.product:
+            raise ValueError("product must be a dataset name or 'all'")
+        self.headers = HEADERS.copy()
 
-    def _intersects_mercator(self, extent_3857):
-        """Check intersection after converting extent to WGS84."""
-
-        if not extent_3857 or not self.wgs_region:
-            return False
-
-        try:
-            w_geo, s_geo = mercator_to_latlon(extent_3857["xmin"], extent_3857["ymin"])
-            e_geo, n_geo = mercator_to_latlon(extent_3857["xmax"], extent_3857["ymax"])
-
-            r_w, r_e, r_s, r_n = self.wgs_region
-
-            if (r_w > e_geo) or (r_e < w_geo) or (r_s > n_geo) or (r_n < s_geo):
-                return False
-            return True
-        except Exception:
-            return False
+    def _generate_cache_key(self):
+        # The previous catalog used unrelated ArcGIS layer IDs. Never restore
+        # those obsolete download entries, even for an otherwise identical AOI.
+        return f"project-v1_{super()._generate_cache_key()}"
 
     def run(self):
-        """Run the WA DNR fetching logic."""
+        """Populate results from the public project catalog."""
+        self.results = []
+        fetch = self.make_fetch(WA_DNR_PROJECT_URL, headers=self.headers)
+        with fetch.session:
+            with fetch.fetch_req() as response:
+                try:
+                    projects = response.json()
+                except ValueError as exc:
+                    raise core.FetchError(
+                        "Invalid WA DNR project catalog JSON"
+                    ) from exc
 
-        if self.wgs_region is None:
-            return []
+        if not isinstance(projects, list):
+            raise core.FetchError("Expected a list of WA DNR projects")
 
-        logger.info("Querying WA DNR Layer Metadata...")
-        req = core.Fetch(WA_DNR_LAYERS_URL).fetch_req()
+        aoi = self.wgs_region
+        geojson = json.dumps(_polygon(aoi), separators=(",", ":"))
+        seen = set()
+        for project in projects:
+            try:
+                project_id = int(project["ID"])
+                project_name = project["name"]
+                datasets = project["datasets"]
+                if not isinstance(project_name, str) or not isinstance(datasets, list):
+                    raise ValueError("Invalid project name or datasets")
 
-        if not req or req.status_code != 200:
-            logger.error("Failed to fetch WA DNR layers.")
-            return self
+            except (KeyError, TypeError, ValueError) as exc:
+                raise core.FetchError("Invalid WA DNR project record") from exc
 
-        try:
-            data = req.json()
-        except json.JSONDecodeError:
-            logger.error("Invalid JSON response from WA DNR.")
-            return self
-
-        layers = data.get("layers", [])
-        logger.info(f"Scanning {len(layers)} projects...")
-
-        matches = 0
-        for layer in layers:
-            name = layer.get("name", "Unknown")
-
-            if self.name_filter and self.name_filter not in name.lower():
+            if self.project_id is not None and project_id != self.project_id:
                 continue
 
-            extent = layer.get("extent")
-            if not self._intersects_extent(extent):
+            if self.name_filter and self.name_filter not in project_name.casefold():
                 continue
 
-            valid_id = None
+            for dataset in datasets:
+                try:
+                    dataset_id = int(dataset["ID"])
+                    product = dataset["name"]
+                    if not isinstance(product, str):
+                        raise ValueError("Invalid dataset name")
 
-            if self.project_id:
-                pass
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise core.FetchError(
+                        f"Invalid dataset in WA DNR project {project_id}"
+                    ) from exc
 
-            sub_layers = layer.get("subLayers", [])
-            if sub_layers:
-                for sub in sub_layers:
-                    try:
-                        # WA DNR naming convention: "Name X" -> ID is X-1 usually
-                        # This is fragile but preserved from original logic
-                        parsed = int(sub["name"][:-1]) - 1
-                        valid_id = parsed
-                        break
-                    except (ValueError, TypeError, IndexError):
+                if self.dataset_id is not None:
+                    if dataset_id != self.dataset_id:
                         continue
 
-            if valid_id is None:
-                continue
+                elif self.product != "all" and product.casefold() != self.product:
+                    continue
 
-            w, e, s, n = self.wgs_region
-            geojson_poly = {
-                "type": "Polygon",
-                "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]],
-            }
+                if dataset_id in seen:
+                    continue
 
-            # The portal's /download endpoint streams the zip directly (it no
-            # longer returns a JSON body with a "url"), and it refuses requests
-            # that combine format=json with geojson. Clipping with geojson still
-            # works, so the download URL itself is the entry URL.
-            params = {
-                "ids": valid_id,
-                "geojson": json.dumps(geojson_poly),
-            }
-            self.add_entry_to_results(
-                url=f"{WA_DNR_DOWNLOAD_URL}?{urlencode(params)}",
-                dst_fn=f"wa_dnr_{valid_id}_{name.replace(' ', '_')}.zip",
-                data_type="lidar",
-                agency="WA DNR",
-                title=name,
-            )
-            matches += 1
+                try:
+                    bounds = _dataset_region(dataset)
+                except (KeyError, TypeError, ValueError) as exc:
+                    logger.warning("Skipping WA DNR dataset %s: %s", dataset_id, exc)
+                    continue
 
-        logger.info(f"Found {matches} WA DNR projects.")
+                # Both regions are already WGS84. Intersect their envelopes,
+                # excluding edge-only contact (no area to download).
+                w, e = max(aoi.w, bounds.w), min(aoi.e, bounds.e)
+                s, n = max(aoi.s, bounds.s), min(aoi.n, bounds.n)
+                if w >= e or s >= n:
+                    continue
+
+                coverage = spatial.Region(w, e, s, n, srs="EPSG:4326")
+
+                url = f"{WA_DNR_DOWNLOAD_URL}?{urlencode({'ids': dataset_id, 'geojson': geojson})}"
+                request_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
+                self.add_entry_to_results(
+                    url=url,
+                    dst_fn=f"wa_dnr_{dataset_id}_{request_id}.zip",
+                    data_type="lidar",
+                    title=f"{project_name} - {product}",
+                    geometry=_polygon(coverage),
+                    metadata={
+                        "project_id": project_id,
+                        "project_name": project_name,
+                        "dataset_id": dataset_id,
+                        "product": product,
+                        "project_geometry": _polygon(bounds),
+                        "geometry_is_bbox": True,
+                    },
+                )
+                seen.add(dataset_id)
+
+        logger.info("Found %d WA DNR datasets.", len(self.results))
         return self
 
-    def _intersects_extent(self, extent_3857):
-        """Wrapper for readability."""
+    def fetch_entry(
+        self, entry, check_size=True, retries=core.DEFAULT_TRIES, verbose=True
+    ):
+        """Acquire a portal-issued cookie and download in the same session."""
+        # A manifest hook may have replaced the source with another URL.
+        parsed = urlsplit(entry["url"])
+        if (parsed.scheme, parsed.netloc, parsed.path) != (
+            "https",
+            "lidarportal.dnr.wa.gov",
+            "/download",
+        ):
+            return super().fetch_entry(
+                entry, check_size=check_size, retries=retries, verbose=verbose
+            )
 
-        return self._intersects_mercator(extent_3857)
+        try:
+            if (
+                self.context is not None
+                and self.context.execution.cancel_event.is_set()
+            ):
+                raise core.FetchCancelled("Fetch cancelled")
+
+            dst = Path(entry["dst_fn"])
+            if (
+                not self.overwrite
+                and dst.is_file()
+                and (not check_size or dst.stat().st_size > 0)
+            ):
+                entry["status"] = 0
+                return 0
+
+            # One session per acquisition; no dependency on run() having run.
+            fetch = self.make_fetch(WA_DNR_PROJECT_URL, headers=self.headers)
+            with fetch.session:
+                with fetch.fetch_req(tries=retries):
+                    # The cookie is processed from response headers. Do not
+                    # download/parse the full catalog again just to get it.
+                    pass
+
+                if not any(
+                    c.name == "dlgate" and not c.is_expired()
+                    for c in fetch.session.cookies
+                ):
+                    raise core.FetchError(
+                        "WA DNR portal did not issue a valid download cookie"
+                    )
+
+                fetch.url = entry["url"]
+                status = fetch.fetch_file(
+                    dst,
+                    overwrite=self.overwrite,
+                    check_size=check_size,
+                    tries=retries,
+                    verbose=verbose,
+                )
+            entry["status"] = status
+            return status
+        except core.FetchCancelled:
+            raise
+        except Exception:
+            entry["status"] = -1
+            raise
