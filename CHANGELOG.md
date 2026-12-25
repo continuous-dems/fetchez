@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add module tests section to `modules.md` in the contribution guide of the documentation.
 - New generic `remote_subset` module for spatially selective acquisition of remote HDF5/NetCDF4 datasets and GDAL-readable rasters, including GeoTIFFs and COGs.
 - Reusable `fetchez.subset` utilities for native-grid spatial extraction from scientific datasets and conventional rasters without reprojection or resampling.
 - Support for periodic global longitude grids, scientific variable decoding, native raster metadata preservation, and CRS-aware subset windows.
