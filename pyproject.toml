@@ -185,7 +185,9 @@ markers = [
     "health: marks tests that require live network access to external APIs (run with '-m health')"
 ]
 filterwarnings = [
-    "ignore::pydantic.warnings.PydanticDeprecatedSince20",
-    "ignore:.*Support for class-based `config` is deprecated.*",
-    "ignore::DeprecationWarning:planetary_computer.*"
+    # Pydantic is an optional transitive dependency. Avoid importing
+    # its warning classes when parsing pytest configuration.
+    'ignore::DeprecationWarning:^pydantic(\.|$)',
+    "ignore:.*Support for class-based `config` is deprecated.*:DeprecationWarning",
+    'ignore::DeprecationWarning:^planetary_computer(\.|$)',
 ]
