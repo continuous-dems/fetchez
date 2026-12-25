@@ -391,14 +391,8 @@ def test_cancelled_acquisition_does_not_contact_portal(fake_fetch, tmp_path):
     assert fake_fetch.downloads == []
 
 
-@pytest.fixture
-def only_when_selected(request):
-    if "health" not in (request.config.getoption("markexpr") or ""):
-        pytest.skip("live service check; run with: pytest -m health")
-
-
 @pytest.mark.health
-def test_wadnr_service_health(only_when_selected, tmp_path):
+def test_wadnr_service_health(tmp_path):
     """Discover Tacoma DTM and verify the cookie-gated ZIP response."""
     # Small AOI to reduce server-side clipping work, even though we only
     # inspect the response headers.

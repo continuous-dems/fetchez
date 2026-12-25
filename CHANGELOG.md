@@ -22,11 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **WA DNR (`wadnr`):** Added explicit project ID, dataset ID, and product selection, catalog-derived entry geometry, and deterministic AOI-specific download filenames to prevent shared-cache collisions.
+- **Module health checks:** Centralized opt-in live service testing in `conftest.py`. Tests marked with `@pytest.mark.health` are now skipped by default and explicitly enabled with `pytest -m health`. Updated the WADNR and NASADEM health checks accordingly.
+- **Test coverage:** Expanded WADNR regression tests to cover catalog discovery, spatial and product filtering, session initialization, cached discovery, acquisition reuse, and failure handling.
 - Expanded `HttpFile` into a more complete, seekable Python binary file interface suitable for remote archive inspection and scientific dataset access.
 - Replaced HEAD-based remote file-size detection with validated byte-range GET requests for improved server compatibility.
 - Improved HTTP response validation, session lifecycle management, and resource cleanup without introducing additional mandatory dependencies.
 
-## [0.14.1 - 12-22-26]
+### Fixed
+
+- **WA DNR (`wadnr`):** Restored LiDAR downloads following changes to the Washington DNR LiDAR portal. Replaced fragile ArcGIS hillshade-based discovery with the authoritative `/project` JSON catalog and added session-aware acquisition to support server-issued cookies.
+- **Testing:** Resolved pytest configuration warnings in minimal environments by removing warning filters that require importing optional Pydantic dependencies.
+
+
+## [0.14.2 - 12-22-26]
 
 ### Added
 - Add `artifact_owner` (from globato) to `fetchez.artifacts`
