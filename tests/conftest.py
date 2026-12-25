@@ -2,6 +2,21 @@ import logging
 import pytest
 
 
+def pytest_collection_modifyitems(config, items):
+    """Skip live service health checks unless explicitly selected."""
+
+    if config.getoption("markexpr", "").strip() == "health":
+        return
+
+    skip_health = pytest.mark.skip(
+        reason="Live service check; run with: pytest -m health"
+    )
+
+    for item in items:
+        if item.get_closest_marker("health") is not None:
+            item.add_marker(skip_health)
+
+
 @pytest.fixture(autouse=True)
 def reset_logging_infrastructure():
     root_logger = logging.getLogger()
