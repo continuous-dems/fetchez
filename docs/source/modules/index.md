@@ -11,6 +11,7 @@ For an introduction to modules, see [Modules and Bundles](/user_guide/modules_an
 :maxdepth: 1
 
 http_index
+remote_subset
 rest_api
 arcgis_features
 stac

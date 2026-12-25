@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New generic `remote_subset` module for spatially selective acquisition of remote HDF5/NetCDF4 datasets and GDAL-readable rasters, including GeoTIFFs and COGs.
+- Reusable `fetchez.subset` utilities for native-grid spatial extraction from scientific datasets and conventional rasters without reprojection or resampling.
+- Support for periodic global longitude grids, scientific variable decoding, native raster metadata preservation, and CRS-aware subset windows.
+- Integration of remote subsets with standard Fetchez region buffering, deterministic identities, dataset contributions, acquired footprint geometry, and atomic output caching.
+- Remote subsetting documentation and example bundle configurations for DTU25 mean sea surface, USGS 3DEP elevation, and projected terrain datasets.
+- Regression tests covering spatial selection, metadata preservation, acquisition lifecycle, cache identities, and remote/local numerical equivalence.</WritingBlock>
 - Optional bounded LRU block caching and temporary redirect caching for `HttpFile`, enabling efficient random-access reads of large remote resources.
 - Transparent renewal of expired redirected download URLs.
 - Remote resource consistency validation, configurable retries and timeouts, cancellation support, and transport/cache statistics for `HttpFile`.
