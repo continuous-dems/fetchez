@@ -670,6 +670,7 @@ def _iter_api_results(
 
         yield FetchContext().execute(plan)
 
+
 def get(
     module=None,
     region=None,
