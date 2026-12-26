@@ -27,11 +27,12 @@ import copy
 import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any
+from collections.abc import Iterator
 
 from .streams.base import BaseStream
 from .utils import parse_hook_string
-from .core import run_fetchez
-from .spatial import parse_region
+from .core import FetchContext, PipelineResult, FetchCancelled
+from .spatial import parse_region, yield_parsed_regions
 from .recipe import Recipe, RecipeContext
 from .registry import (
     ModuleRegistry,
@@ -248,143 +249,6 @@ def _compile_modules(sources, region=None, shared_cache=None, **kwargs) -> List[
     return initialized_modules
 
 
-def get(
-    module: str,
-    region: Optional[List[float] | str] = None,
-    region_srs: Optional[str] = "EPSG:4326",
-    outdir: Optional[str | Path] = None,
-    threads: int = 4,
-    hooks: Optional[List[str]] = None,
-    dry_run: bool = False,
-    verbose: bool = True,
-    ignore_failures: bool = False,
-    tries: Optional[int] = None,
-    **kwargs,
-) -> List[str]:
-    """Fetch data from a module in one line.
-
-    Args:
-        module: Module name (e.g., 'nos_hydro', 'tnm').
-        region: [W, E, S, N] or 'loc:Boulder'.
-        region_srs: The srs of the region (defalt: EPSG:4326).
-        outdir: Where to save files (default: ./<module>).
-        threads: Parallel download threads.
-        hooks: List of hook strings (e.g. ['unzip', 'audit']).
-        dry_run: Don't download any data.
-        verbose: Run in verbose mode.
-        ignore_failures: Ignore exceptions and push through.
-        tries: Maximum attempts per file; retries back off exponentially with jitter
-            (default: fetchez.core.DEFAULT_TRIES).
-        **kwargs: Arguments passed directly to the module (year=..., datatype=...).
-
-    Returns:
-        A list of absolute paths to the downloaded files.
-    """
-
-    ModuleRegistry.load_all()
-    HookRegistry.load_all()
-
-    ModCls = ModuleRegistry.get_class(module)
-    if not ModCls:
-        err_msg = f"Unknown module: {module}"
-        if ignore_failures:
-            logger.error(err_msg)
-            return []
-        else:
-            raise ValueError(err_msg)
-
-    src_region = None
-    if region:
-        # If region is a string, append the CRS for the parser
-        if isinstance(region, str):
-            if "@" not in region and "," not in region:
-                region = f"{region}@{region_srs}"
-            parsed_regions = parse_region(region)
-        else:
-            parsed_regions = parse_region(region.copy())
-
-        if parsed_regions:
-            src_region = parsed_regions[0].copy()
-            if not src_region.srs:
-                src_region.srs = region_srs
-
-    # src_region = parse_region(region)[0] if region else None
-    # if src_region is not None and src_region.valid_p():
-    #     src_region.srs = region_srs
-
-    active_hooks = []
-    if hooks:
-        for h_str in hooks:
-            if isinstance(h_str, str):
-                hook_config = parse_hook_string(h_str)
-            elif isinstance(h_str, dict):
-                hook_config = h_str.copy()
-            HookCls = HookRegistry.get_class(hook_config.get("name"))
-            if HookCls:
-                active_hooks.append(HookCls(**hook_config.get("args", {})))
-            else:
-                err_msg = f"Hook {hook_config.get('name')} not found."
-                if ignore_failures:
-                    logger.warning(err_msg)
-                else:
-                    raise RuntimeError(err_msg)
-
-    try:
-        mod_instance = ModCls(
-            src_region=src_region, hook=active_hooks, outdir=outdir, **kwargs
-        )
-    except Exception as e:
-        err_msg = f"Failed to initialize {module}: {e}"
-        if ignore_failures:
-            logger.error(err_msg)
-            return []
-        else:
-            raise RuntimeError(err_msg) from e
-
-    logger.debug(f"Querying {module}...")
-    try:
-        mod_instance.run()
-    except Exception as e:
-        err_msg = f"Query failed on {mod_instance}: {e}"
-        if ignore_failures:
-            logger.warning(err_msg)
-            return []
-        else:
-            raise RuntimeError(err_msg) from e
-
-    if not mod_instance.results:
-        logger.debug(f"No results found for {module} with given parameters.")
-        return []
-
-    if dry_run:
-        manifest = []
-        for entry in mod_instance.results:
-            source = (
-                entry.get("url") or entry.get("path") or entry.get("name") or str(entry)
-            )
-            manifest.append(source)
-
-        if verbose:
-            logger.info(f"DRY RUN: Found {len(manifest)} items to fetch.")
-            for item in manifest:
-                logger.info(f"  -> {item}")
-        return manifest
-
-    # Grab the final results from the fetchez pipeline
-    final_results = run_fetchez(
-        [mod_instance], threads=threads, ignore_failures=ignore_failures, tries=tries
-    )
-
-    downloaded_files = []
-    for _mod, entry in final_results:  # mod_instance.results:
-        if entry.get("status", 0) == 0:
-            fn = entry.get("dst_fn")
-            if fn and Path(fn).exists():
-                downloaded_files.append(str(Path(fn).resolve()))
-
-    return downloaded_files
-
-
 def run_recipe(
     target: str,
     region: Optional[str] = None,
@@ -477,13 +341,21 @@ class Pipeline:
         PresetRegistry.load_all()
         HookRegistry.load_all()
 
+        def _parse_hook_str(hook_or_string):
+            parsed_h = parse_hook_string(hook_or_string)
+            if parsed_h.get("name") in PresetRegistry.get_registry().keys():
+                parsed_h["preset"] = parsed_h.pop("name")
+            elif parsed_h.get("name") not in HookRegistry.get_registry().keys():
+                raise ValueError(f"Hook or Preset '{h}' not found in the Registry!")
+            return parsed_h
+
         if isinstance(hook_or_string, str):
+            parsed_h = _parse_hook_str(hook_or_string)
+            self.config["global_hooks"].append(parsed_h)
+
+        elif isinstance(hook_or_string, list):
             for h in hook_or_string:
-                parsed_h = parse_hook_string(h)
-                if parsed_h.get("name") in PresetRegistry.get_registry().keys():
-                    parsed_h["preset"] = parsed_h.pop("name")
-                elif parsed_h.get("name") not in HookRegistry.get_registry().keys():
-                    raise ValueError(f"Hook or Preset '{h}' not found in the Registry!")
+                parsed_h = _parse_hook_str(h)
                 self.config["global_hooks"].append(parsed_h)
 
         elif isinstance(hook_or_string, dict):
@@ -642,3 +514,245 @@ def read(
         overwrite=overwrite,
     )
     return BaseStream(recipe=recipe, context=context, region=parsed_region)
+
+
+def _normalize_sources(sources, **kwargs):
+    """Normalize source definitions and legacy module arguments."""
+
+    if sources is None:
+        raise ValueError("At least one source is required")
+
+    source_defs = list(sources) if isinstance(sources, list) else [sources]
+
+    if not source_defs:
+        raise ValueError("At least one source is required")
+
+    if not kwargs:
+        return source_defs
+
+    if len(source_defs) != 1:
+        raise ValueError(
+            "Legacy keyword arguments require a single module. "
+            "Use explicit source definitions with 'args' instead."
+        )
+
+    source = source_defs[0]
+
+    if isinstance(source, str):
+        if source in BundleRegistry.load_all():
+            raise ValueError(
+                f"Bundle '{source}' does not accept legacy keyword "
+                "arguments. Use an explicit bundle definition with "
+                "'overrides' instead."
+            )
+        # return [{"bundle": source, "args": dict(kwargs)}]
+
+        if source not in ModuleRegistry.load_all():
+            raise ValueError(f"Unknown module: {source!r}")
+
+        return [{"module": source, "args": dict(kwargs)}]
+
+    if isinstance(source, dict):
+        if "bundle" in source or "recipe" in source:
+            raise ValueError(
+                "Bundles and recipes do not accept legacy keyword "
+                "arguments. Use explicit overrides instead."
+            )
+
+        if "module" not in source:
+            raise ValueError(f"Invalid module definition: {source!r}")
+
+        return [
+            {
+                **source,
+                "args": {
+                    **source.get("args", {}),
+                    **kwargs,
+                },
+            }
+        ]
+
+    raise ValueError(
+        "Legacy keyword arguments require a registered module "
+        "or an explicit module definition."
+    )
+
+
+def _normalize_hooks(hooks):
+    """Normalize API hook definitions without instantiating them."""
+
+    if hooks is None:
+        return []
+
+    definitions = hooks if isinstance(hooks, list) else [hooks]
+
+    return [
+        parse_hook_string(hook)
+        if isinstance(hook, str)
+        else dict(hook)
+        if isinstance(hook, dict)
+        else hook
+        for hook in definitions
+    ]
+
+
+def _iter_api_results(
+    sources,
+    *,
+    region=None,
+    region_srs=None,
+    hooks=None,
+    threads=4,
+    discover_only=False,
+    verbose=True,
+    ignore_failures=False,
+    tries=None,
+    shared_cache=None,
+    refresh=False,
+    overwrite=None,
+) -> Iterator[PipelineResult]:
+
+    source_defs = _normalize_sources(sources)
+    hook_defs = _normalize_hooks(hooks)
+
+    cache_path = (
+        Path(shared_cache).expanduser().resolve() if shared_cache is not None else None
+    )
+
+    recipe = Recipe.from_dict(
+        {
+            "project": {"name": "api_get"},
+            "modules": source_defs,
+            "global_hooks": hook_defs,
+            "execution": {
+                "threads": threads,
+                "discover_only": discover_only,
+                "tries": tries,
+            },
+        }
+    )
+
+    for _index, (parsed_region, feature_name) in enumerate(
+        yield_parsed_regions(region)
+    ):
+        # parsed_regions = (
+        #     parse_region(region)
+        #     if region is not None
+        #     else [None]
+        # )
+
+        # for parsed_region in parsed_regions:
+        if parsed_region:
+            effective_region_srs = parsed_region.srs or region_srs
+        else:
+            effective_region_srs = region_srs
+
+        context = RecipeContext(
+            name="api_get",
+            batch_name=feature_name,
+            region=parsed_region,
+            region_srs=effective_region_srs or "EPSG:4326",
+            shared_cache=cache_path,
+            refresh=refresh,
+            overwrite=overwrite,
+        )
+
+        try:
+            plan = recipe.compile(
+                context=context,
+                ignore_failures=ignore_failures,
+            )
+        except FetchCancelled:
+            raise
+
+        except Exception:
+            if not ignore_failures:
+                raise
+
+            logger.warning(
+                "Unable to compile API workflow for region '%s'; skipping",
+                feature_name or parsed_region,
+            )
+            continue
+
+        yield FetchContext().execute(plan)
+        # result = FetchContext().execute(plan)
+        # # if return_result:
+        # yield result
+
+
+def get(
+    module=None,
+    region=None,
+    region_srs=None,
+    outdir=None,
+    threads=4,
+    hooks=None,
+    dry_run=False,
+    verbose=True,
+    ignore_failures=False,
+    tries=None,
+    *,
+    sources=None,
+    shared_cache=None,
+    refresh=False,
+    overwrite=None,
+    return_result=False,
+    **kwargs,
+) -> list[str] | list[PipelineResult]:
+
+    if sources is not None and module is not None:
+        raise ValueError("Specify either module or sources, not both")
+
+    sources = module if sources is None else sources
+    source_defs = _normalize_sources(sources, **kwargs)
+
+    if shared_cache is not None and outdir is not None:
+        if Path(shared_cache).resolve() != Path(outdir).resolve():
+            raise ValueError("outdir and shared_cache refer to different directories")
+
+    cache = shared_cache if shared_cache is not None else outdir
+
+    results = _iter_api_results(
+        sources=source_defs,
+        region=region,
+        region_srs=region_srs,
+        hooks=hooks,
+        shared_cache=cache,
+        threads=threads,
+        discover_only=dry_run,
+        ignore_failures=ignore_failures,
+        tries=tries,
+        refresh=refresh,
+        overwrite=overwrite,
+    )
+
+    if return_result:
+        return list(results)
+
+    outputs = []
+
+    for result in results:
+        for _, entry in result.entries:
+            if dry_run:
+                source = (
+                    entry.get("url") or entry.get("path") or entry.get("name") or entry
+                )
+
+                outputs.append(str(source))
+                continue
+
+            if entry.get("status", 0) != 0:
+                continue
+
+            dst_fn = entry.get("dst_fn")
+
+            if not dst_fn:
+                continue
+
+            path = Path(dst_fn)
+
+            if path.exists():
+                outputs.append(str(path.resolve()))
+
+    return list(dict.fromkeys(outputs))

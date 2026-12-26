@@ -5,7 +5,7 @@ import io
 import pytest
 import requests
 
-from fetchez import api, core
+from fetchez import api, core, recipe
 
 URL = "https://example.test/data.nc"
 
@@ -161,8 +161,42 @@ def test_get_passes_tries_to_run_fetchez(monkeypatch, tmp_path):
     monkeypatch.setattr(
         api.ModuleRegistry, "get_class", classmethod(lambda cls, name: Module)
     )
-    monkeypatch.setattr(api, "run_fetchez", fake_run_fetchez)
+    monkeypatch.setattr(recipe, "run_fetchez", fake_run_fetchez)
 
     api.get("anything", tries=20)
 
     assert seen["tries"] == 20
+
+
+@pytest.mark.parametrize("tries", [None, 3, 20])
+def test_refactored_get_passes_tries_to_run_fetchez(monkeypatch, tmp_path, tries):
+    instances = []
+
+    class Module(RecordingModule):
+        def __init__(self, src_region=None, hook=None, outdir=None, **kwargs):
+            super().__init__([{"url": URL, "dst_fn": str(tmp_path / "a.nc")}])
+            self.hooks = hook or []
+            instances.append(self)
+
+    monkeypatch.setattr(
+        api.ModuleRegistry,
+        "load_all",
+        classmethod(lambda cls: None),
+    )
+    monkeypatch.setattr(
+        api.HookRegistry,
+        "load_all",
+        classmethod(lambda cls: None),
+    )
+    monkeypatch.setattr(
+        api.ModuleRegistry,
+        "get_class",
+        classmethod(lambda cls, name: Module),
+    )
+
+    api.get("anything", tries=tries)
+
+    expected = core.DEFAULT_TRIES if tries is None else tries
+
+    assert len(instances) == 1
+    assert instances[0].retries == [expected]
