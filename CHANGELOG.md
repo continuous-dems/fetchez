@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.3 - 12-26-26]
+
 ### Added
 
 - Add `dtu-subset` bundle for remote-subsetting of the DTU dataset without rasterio.
