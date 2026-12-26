@@ -203,7 +203,7 @@ For direct Python use, `BundleRegistry.resolve("grav_and_bath", overrides={...})
 
 Use **`args`** on a bundle reference to change existing module or hook configuration without copying the bundle into a new YAML file. `args` only replaces arguments explicitly present in the expanded module configurations.
 
-```yaml
+```python
 source = {
     "bundle": "example-elevation",
     "args": {
@@ -216,7 +216,7 @@ The `args` updates every instance of the `buffer` arg in the expanded bundle, le
 
 Both `args` and `overrides` can be used on the same bundle:
 
-```yaml
+```python
 source = {
     "bundle": "example-elevation",
     "args": {
