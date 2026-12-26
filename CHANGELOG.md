@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expanded `fetchez.get()` to support bundles, multiple sources, multiple regions, shared caching, and optional full pipeline results via `return_result=True`.
 - Add module tests section to `modules.md` in the contribution guide of the documentation.
 - New generic `remote_subset` module for spatially selective acquisition of remote HDF5/NetCDF4 datasets and GDAL-readable rasters, including GeoTIFFs and COGs.
 - Reusable `fetchez.subset` utilities for native-grid spatial extraction from scientific datasets and conventional rasters without reprojection or resampling.
@@ -23,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Unified Python API acquisition with the recipe compilation and execution framework while retaining legacy single-module compatibility.
+- Improved API argument validation, regional execution isolation, and result aggregation.
 - **WA DNR (`wadnr`):** Added explicit project ID, dataset ID, and product selection, catalog-derived entry geometry, and deterministic AOI-specific download filenames to prevent shared-cache collisions.
 - **Module health checks:** Centralized opt-in live service testing in `conftest.py`. Tests marked with `@pytest.mark.health` are now skipped by default and explicitly enabled with `pytest -m health`. Updated the WADNR and NASADEM health checks accordingly.
 - **Test coverage:** Expanded WADNR regression tests to cover catalog discovery, spatial and product filtering, session initialization, cached discovery, acquisition reuse, and failure handling.
@@ -32,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Forward acquisition retry settings through compiled pipeline execution.
 - **WA DNR (`wadnr`):** Restored LiDAR downloads following changes to the Washington DNR LiDAR portal. Replaced fragile ArcGIS hillshade-based discovery with the authoritative `/project` JSON catalog and added session-aware acquisition to support server-issued cookies.
 - **Testing:** Resolved pytest configuration warnings in minimal environments by removing warning filters that require importing optional Pydantic dependencies.
 
