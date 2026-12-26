@@ -149,7 +149,7 @@ class PipelinePlan:
             self.modules,
             threads=self.threads,
             global_hooks=self.global_hooks,
-            ignore_failures=self.ignore_failures,
+            ignore_failures=context.ignore_failures,
             context=context,
             discover=True,
             discover_only=self.discover_only,

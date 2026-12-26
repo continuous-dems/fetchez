@@ -31,7 +31,7 @@ from collections.abc import Iterator
 
 from .streams.base import BaseStream
 from .utils import parse_hook_string
-from .core import FetchContext, PipelineResult
+from .core import FetchContext, PipelineResult, FetchCancelled
 from .spatial import parse_region, yield_parsed_regions
 from .recipe import Recipe, RecipeContext
 from .registry import (
@@ -657,14 +657,28 @@ def _iter_api_results(
             overwrite=overwrite,
         )
 
-        plan = recipe.compile(
-            context=context,
-            ignore_failures=ignore_failures,
-        )
+        try:
+            plan = recipe.compile(
+                context=context,
+                ignore_failures=ignore_failures,
+            )
+        except FetchCancelled:
+            raise
 
-        result = FetchContext().execute(plan)
-        # if return_result:
-        yield result
+        except Exception:
+            if not ignore_failures:
+                raise
+
+            logger.warning(
+                "Unable to compile API workflow for region '%s'; skipping",
+                feature_name or parsed_region,
+            )
+            continue
+
+        yield FetchContext().execute(plan)
+        # result = FetchContext().execute(plan)
+        # # if return_result:
+        # yield result
 
 
 def get(

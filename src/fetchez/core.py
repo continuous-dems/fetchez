@@ -1801,6 +1801,16 @@ class FetchContext:
             self.parent is not None and self.parent.cancelled
         )
 
+    @property
+    def ignore_failures(self) -> bool:
+        if self.plan is not None:
+            return self.plan.ignore_failures
+
+        if self.parent is not None:
+            return self.parent.ignore_failures
+
+        return False
+
     def cancel(self):
         self.execution.cancel()
 

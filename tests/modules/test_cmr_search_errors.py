@@ -89,18 +89,13 @@ def test_a_search_that_finds_nothing_is_not_an_error(tmp_path, monkeypatch):
 
 
 def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
-    """Strict API execution must propagate search errors.
-
-    Historically fetchez.get() caught discovery exceptions and returned
-    [], conflating failed searches with successful empty searches.
-
-    Since ignore_failures now defaults to False throughout Fetchez,
-    discovery failures are propagated unless tolerance is requested.
-    """
-
+    """Strict API execution must propagate the original search error."""
     _answer(monkeypatch, None)
 
-    with pytest.raises(RuntimeError, match="Query failed"):
+    with pytest.raises(
+        earthdata.EarthdataSearchError,
+        match="no response",
+    ):
         fetchez.get(
             "icesat2",
             outdir=str(tmp_path),
@@ -113,10 +108,10 @@ def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
 def test_fetchez_get_ignores_failed_search_when_requested(
     tmp_path, monkeypatch, caplog
 ):
-    """Tolerant API execution preserves the former empty-result behavior."""
+    """Tolerant API execution returns no results but reports the failure."""
     _answer(monkeypatch, None)
 
-    with caplog.at_level(logging.WARNING, logger="fetchez.api"):
+    with caplog.at_level(logging.WARNING, logger="fetchez.core"):
         results = fetchez.get(
             "icesat2",
             outdir=str(tmp_path),
@@ -127,7 +122,83 @@ def test_fetchez_get_ignores_failed_search_when_requested(
         )
 
     assert results == []
-    assert "Query failed" in caplog.text
+
+    assert any(
+        record.name == "fetchez.core"
+        and record.levelno >= logging.WARNING
+        and record.exc_info is not None
+        and isinstance(
+            record.exc_info[1],
+            earthdata.EarthdataSearchError,
+        )
+        for record in caplog.records
+    )
+
+
+def test_fetchez_get_empty_search_is_not_an_error(tmp_path, monkeypatch, caplog):
+    """A successful empty search must remain distinct from an outage."""
+    _answer(
+        monkeypatch,
+        FakeResponse(payload={"feed": {"entry": []}}),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="fetchez.core"):
+        results = fetchez.get(
+            "icesat2",
+            outdir=str(tmp_path),
+            short_name="ATL08",
+            filename_filter="20241107234251_08052501_007",
+            version="",
+        )
+
+    assert results == []
+
+    assert not any(
+        record.name == "fetchez.core" and record.levelno >= logging.ERROR
+        for record in caplog.records
+    )
+
+
+# def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
+#     """Strict API execution must propagate search errors.
+
+#     Historically fetchez.get() caught discovery exceptions and returned
+#     [], conflating failed searches with successful empty searches.
+
+#     Since ignore_failures now defaults to False throughout Fetchez,
+#     discovery failures are propagated unless tolerance is requested.
+#     """
+
+#     _answer(monkeypatch, None)
+
+#     with pytest.raises(RuntimeError, match="Query failed"):
+#         fetchez.get(
+#             "icesat2",
+#             outdir=str(tmp_path),
+#             short_name="ATL08",
+#             filename_filter="20241107234251_08052501_007",
+#             version="",
+#         )
+
+
+# def test_fetchez_get_ignores_failed_search_when_requested(
+#     tmp_path, monkeypatch, caplog
+# ):
+#     """Tolerant API execution preserves the former empty-result behavior."""
+#     _answer(monkeypatch, None)
+
+#     with caplog.at_level(logging.WARNING, logger="fetchez.api"):
+#         results = fetchez.get(
+#             "icesat2",
+#             outdir=str(tmp_path),
+#             short_name="ATL08",
+#             filename_filter="20241107234251_08052501_007",
+#             version="",
+#             ignore_failures=True,
+#         )
+
+#     assert results == []
+#     assert "Query failed" in caplog.text
 
 
 @pytest.mark.parametrize(
