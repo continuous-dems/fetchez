@@ -156,7 +156,9 @@ modules:
       weight: 1.0
 ```
 
-### Customizing a Bundle with `overrides`
+### Customizing a Bundle with `overrides` or `args`
+
+#### Overrides
 
 Use **`overrides`** on a bundle reference to change existing module or hook configuration without copying the bundle into a new YAML file. This is the preferred syntax for new recipes. Give repeated or important module and hook occurrences explicit `id` values in their definitions, as in the bundle above, so an override can target one occurrence reliably.
 
@@ -196,6 +198,44 @@ modules:
 The bundle's `select` filtering, inherited `hooks`, and `append_hooks` composition options remain available and retain their existing meanings. Explicit overrides are applied to expanded bundle members, including nested module hooks; they are not a replacement for selection, weight propagation, or appending hooks. Legacy bundle syntax continues to work unchanged.
 
 For direct Python use, `BundleRegistry.resolve("grav_and_bath", overrides={...})` returns a customized **unexpanded** YAML definition; bundle references within it are not recursively expanded by `resolve()`. See [Identity in Fetchez](identity_guide.md) for the distinction between workflow IDs and source/cache identity.
+
+#### Args
+
+Use **`args`** on a bundle reference to change existing module or hook configuration without copying the bundle into a new YAML file. `args` only replaces arguments explicitly present in the expanded module configurations.
+
+```python
+source = {
+    "bundle": "example-elevation",
+    "args": {
+        "buffer": "5000m",
+    },
+}
+```
+
+The `args` updates every instance of the `buffer` arg in the expanded bundle, leaving expanded modules without the `buffer` arg as originally defined, without adding new args to existing definitions. An exception is raised if an argument doesn't exist in any of the expanded modules.
+
+Both `args` and `overrides` can be used on the same bundle:
+
+```python
+source = {
+    "bundle": "example-elevation",
+    "args": {
+        "buffer": "5000m",
+    },
+    "overrides": {
+        "modules": [
+            {
+                "id": "source_a",
+                "args": {
+                    "buffer": "10000m",
+                },
+            },
+        ],
+    },
+}
+```
+
+Where `overrides` gets applied after `args`, so in the case above, `source_a` would recieve a final buffer argument of 10000m and other sources would receive a buffer argument of 5000m.
 
 ### Command-line overrides: `--set` and `--select`
 

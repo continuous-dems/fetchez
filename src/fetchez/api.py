@@ -635,13 +635,6 @@ def _iter_api_results(
     for _index, (parsed_region, feature_name) in enumerate(
         yield_parsed_regions(region)
     ):
-        # parsed_regions = (
-        #     parse_region(region)
-        #     if region is not None
-        #     else [None]
-        # )
-
-        # for parsed_region in parsed_regions:
         if parsed_region:
             effective_region_srs = parsed_region.srs or region_srs
         else:
@@ -676,9 +669,6 @@ def _iter_api_results(
             continue
 
         yield FetchContext().execute(plan)
-        # result = FetchContext().execute(plan)
-        # # if return_result:
-        # yield result
 
 
 def get(
