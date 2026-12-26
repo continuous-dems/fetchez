@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `_apply_bundle_args` to BundleRegistry to supports bundle `args` options in recipes, bundle definitions, etc.
 - Expanded `fetchez.get()` to support bundles, multiple sources, multiple regions, shared caching, and optional full pipeline results via `return_result=True`.
 - Add module tests section to `modules.md` in the contribution guide of the documentation.
 - New generic `remote_subset` module for spatially selective acquisition of remote HDF5/NetCDF4 datasets and GDAL-readable rasters, including GeoTIFFs and COGs.
