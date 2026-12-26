@@ -1,0 +1,16 @@
+name: dtu-subset
+modules:
+  - module: remote_subset
+    args:
+      url: https://api.figshare.com/v2/file/download/55747802
+      source_name: dtu25_mss
+      variable: mss
+      x: longitude
+      y: latitude
+      periodic_x: true
+      datatype: mss25
+      buffer: 0.1d
+      backend: hdf5
+      cache_redirects: true
+      cache_size: 8388608
+      chunk_cache_size: 67108864
