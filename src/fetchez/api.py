@@ -680,7 +680,6 @@ def _iter_api_results(
         # # if return_result:
         # yield result
 
-
 def get(
     module=None,
     region=None,
