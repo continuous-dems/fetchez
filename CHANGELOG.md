@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Fetch.fetch_file` now requests `Accept-Encoding: identity` by default and correctly handles gzip-encoded responses when servers ignore that request or callers explicitly request gzip. Interrupted gzip downloads restart from the beginning to preserve resume safety.
 ### Added
 
 - Add module tests section to `modules.md` in the contribution guide of the documentation.
@@ -15,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for periodic global longitude grids, scientific variable decoding, native raster metadata preservation, and CRS-aware subset windows.
 - Integration of remote subsets with standard Fetchez region buffering, deterministic identities, dataset contributions, acquired footprint geometry, and atomic output caching.
 - Remote subsetting documentation and example bundle configurations for DTU25 mean sea surface, USGS 3DEP elevation, and projected terrain datasets.
-- Regression tests covering spatial selection, metadata preservation, acquisition lifecycle, cache identities, and remote/local numerical equivalence.</WritingBlock>
+- Regression tests covering spatial selection, metadata preservation, acquisition lifecycle, cache identities, and remote/local numerical equivalence.
 - Optional bounded LRU block caching and temporary redirect caching for `HttpFile`, enabling efficient random-access reads of large remote resources.
 - Transparent renewal of expired redirected download URLs.
 - Remote resource consistency validation, configurable retries and timeouts, cancellation support, and transport/cache statistics for `HttpFile`.

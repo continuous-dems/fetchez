@@ -16,6 +16,7 @@ threading, and the base FetchModule class.
 
 import os
 import random
+import zlib
 import time
 import base64
 import threading
@@ -65,6 +66,64 @@ NAMESPACES = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+def _stream_gzip_response(response, output, chunk_size=8192, check_cancelled=None):
+    """Stream a gzip-encoded HTTP response into a decoded output file.
+
+    Supports concatenated gzip members and returns the number of encoded
+    bytes received.
+    """
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    encoded_size = 0
+
+    try:
+        for chunk in response.raw.stream(chunk_size, decode_content=False):
+            if check_cancelled is not None:
+                check_cancelled()
+
+            if not chunk:
+                continue
+
+            encoded_size += len(chunk)
+            pending = chunk
+
+            while pending:
+                if decompressor is None:
+                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+
+                decoded = decompressor.decompress(pending)
+
+                if decoded:
+                    output.write(decoded)
+
+                if decompressor.eof:
+                    remaining = decompressor.flush()
+
+                    if remaining:
+                        output.write(remaining)
+
+                    # Any unused bytes may contain another gzip member.
+                    pending = decompressor.unused_data
+                    decompressor = None
+                else:
+                    pending = b""
+
+    except (
+        urllib3.exceptions.ProtocolError,
+        urllib3.exceptions.ReadTimeoutError,
+        urllib3.exceptions.IncompleteRead,
+    ) as exc:
+        raise IncompleteDownloadError(
+            "Connection interrupted while reading gzip response"
+        ) from exc
+
+    # A stream must finish at the end of a complete gzip member.
+    if decompressor is not None:
+        raise IncompleteDownloadError("Incomplete gzip response")
+
+    return encoded_size
+
 
 # Retry policy for transient failures: exponential backoff with full jitter.
 # The wait before retry n is uniform in [0, min(RETRY_BACKOFF_CAP, 2**n)] seconds,
@@ -1522,6 +1581,11 @@ class Fetch:
 
             headers = self.headers.copy()
             headers.pop("Range", None)
+            # Content-Length and Range count bytes of the encoded response, but
+            # iter_content() writes decoded bytes. Request identity so they
+            # match, keeping any caller value (header names ignore case).
+            if not any(name.lower() == "accept-encoding" for name in headers):
+                headers["Accept-Encoding"] = "identity"
 
             mode = "wb"
 
@@ -1570,47 +1634,103 @@ class Fetch:
                     resume_pos = 0
                     mode = "wb"
 
-                if response.status_code == 206:
-                    total_size = validate_content_range(response, resume_pos)
-                else:
+                content_encoding = response.headers.get("Content-Encoding", "")
+                encodings = [
+                    item.strip().lower()
+                    for item in content_encoding.split(",")
+                    if item.strip()
+                ]
+
+                is_gzip = encodings == ["gzip"]
+
+                if encodings and not is_gzip and encodings != ["identity"]:
+                    raise FetchError(
+                        f"Unsupported HTTP Content-Encoding: {content_encoding}"
+                    )
+
+                if is_gzip:
+                    # A decoded partial file cannot be resumed using HTTP Range offsets.
+                    if resume_pos > 0:
+                        part_fn.unlink(missing_ok=True)
+                        raise RetryRangeReset()
+
+                    if response.status_code == 206:
+                        raise FetchError(
+                            "Unexpected partial response with gzip Content-Encoding"
+                        )
+
                     total_size = int(response.headers.get("Content-Length", 0))
 
-                with open(part_fn, mode) as output:
-                    with tqdm(
-                        desc=utils.format_dataset_id(self.url),
-                        total=total_size,
-                        initial=resume_pos,
-                        disable=not (verbose and not self.silent),
-                        unit="B",
-                        unit_scale=True,
-                        unit_divisor=1024,
-                        leave=False,
-                    ) as pbar:
-                        for chunk in response.iter_content(chunk_size=8192):
-                            self._check_cancelled()
+                    try:
+                        with open(part_fn, "wb") as output:
+                            encoded_size = _stream_gzip_response(
+                                response, output, check_cancelled=self._check_cancelled
+                            )
 
-                            if chunk:
-                                output.write(chunk)
-                                pbar.update(len(chunk))
+                    except zlib.error as exc:
+                        part_fn.unlink(missing_ok=True)
+                        raise FetchError(f"Invalid gzip response: {exc}") from exc
 
-                if check_size and total_size > 0:
-                    actual_size = part_fn.stat().st_size
+                    except Exception:
+                        # Never retain a decoded partial gzip file for HTTP Range resume.
+                        part_fn.unlink(missing_ok=True)
+                        raise
 
-                    if actual_size < total_size:
-                        raise IncompleteDownloadError(
-                            f"Incomplete download: {actual_size}/{total_size}"
-                        )
+                    if check_size and total_size > 0:
+                        if encoded_size < total_size:
+                            part_fn.unlink(missing_ok=True)
+                            raise IncompleteDownloadError(
+                                f"Incomplete gzip download: {encoded_size}/{total_size}"
+                            )
 
-                    if actual_size > total_size:
-                        raise FetchError(
-                            f"Download exceeds expected size: "
-                            f"{actual_size}/{total_size}"
-                        )
+                        if encoded_size > total_size:
+                            part_fn.unlink(missing_ok=True)
+                            raise FetchError(
+                                f"Gzip download exceeds expected size: "
+                                f"{encoded_size}/{total_size}"
+                            )
 
-                self._check_cancelled()
+                else:
+                    if response.status_code == 206:
+                        total_size = validate_content_range(response, resume_pos)
+                    else:
+                        total_size = int(response.headers.get("Content-Length", 0))
 
-                os.replace(part_fn, dst_fn)
-                return 0
+                    with open(part_fn, mode) as output:
+                        with tqdm(
+                            desc=utils.format_dataset_id(self.url),
+                            total=total_size,
+                            initial=resume_pos,
+                            disable=not (verbose and not self.silent),
+                            unit="B",
+                            unit_scale=True,
+                            unit_divisor=1024,
+                            leave=False,
+                        ) as pbar:
+                            for chunk in response.iter_content(chunk_size=8192):
+                                self._check_cancelled()
+
+                                if chunk:
+                                    output.write(chunk)
+                                    pbar.update(len(chunk))
+
+                    if check_size and total_size > 0:
+                        actual_size = part_fn.stat().st_size
+
+                        if actual_size < total_size:
+                            raise IncompleteDownloadError(
+                                f"Incomplete download: {actual_size}/{total_size}"
+                            )
+
+                        if actual_size > total_size:
+                            raise FetchError(
+                                f"Download exceeds expected size: "
+                                f"{actual_size}/{total_size}"
+                            )
+            self._check_cancelled()
+
+            os.replace(part_fn, dst_fn)
+            return 0
 
         try:
             with lock:

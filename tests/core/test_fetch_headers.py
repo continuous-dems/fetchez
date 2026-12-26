@@ -60,11 +60,12 @@ def test_resuming_a_download_does_not_change_other_requests(
     assert fetch.fetch_file(tmp_path / "first", verbose=False) == 0
     assert other.fetch_file(tmp_path / "second", verbose=False) == 0
 
+    sent = {**expected, "Accept-Encoding": "identity"}
     assert request.call_args_list[0].kwargs["headers"] == {
-        **expected,
+        **sent,
         "Range": "bytes=3-",
     }
-    assert request.call_args_list[1].kwargs["headers"] == expected
+    assert request.call_args_list[1].kwargs["headers"] == sent
     assert (tmp_path / "first").read_bytes() == b"abcdef"
     assert (tmp_path / "second").read_bytes() == b"abcdef"
     assert fetch.headers == other.headers == expected
