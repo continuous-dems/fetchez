@@ -20,6 +20,7 @@ import logging
 import xml.etree.ElementTree as ET
 
 from fetchez import core
+from fetchez.fred import entry_geometry_fields
 from fetchez.modules import FetchModule
 from fetchez import cli
 from fetchez import utils
@@ -233,6 +234,11 @@ class CDSE(FetchModule):
                 try:
                     product_id = result["Id"]
                     product_name = result["Name"]
+                    geometry_fields = entry_geometry_fields(
+                        result.get("GeoFootprint"),
+                        source="cdse_odata_geofootprint",
+                        kind="footprint",
+                    )
 
                     # Resolve redirect to actual node storage
                     meta_url = f"{CDSE_CATALOGUE_URL}/Products({product_id})/Nodes({product_name})/Nodes(MTD_MSIL1C.xml)/$value"
@@ -272,6 +278,7 @@ class CDSE(FetchModule):
                             url=file_url,
                             dst_fn=parts[-1],
                             data_type="sentinel2_jp2",
+                            **geometry_fields,
                         )
 
                 except Exception as e:
