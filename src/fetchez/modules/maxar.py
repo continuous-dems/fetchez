@@ -95,7 +95,9 @@ class MaxarOpenData(STACModule):
             href = asset.href
 
             dst_fn = f"maxar_{self.event_name}_{item.id}.tif"
-            self.add_entry_to_results(href, dst_fn, "raster")
+            self.add_entry_to_results(
+                href, dst_fn, "raster", **self._item_geometry_fields(item)
+            )
             count += 1
 
         logger.info(f"Found {count} Maxar scenes intersecting region.")

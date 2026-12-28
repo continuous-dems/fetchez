@@ -20,6 +20,7 @@ import logging
 import requests
 from pathlib import Path
 from fetchez import core, cli
+from fetchez.fred import entry_geometry_fields
 from fetchez.modules import FetchModule
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,11 @@ class HRDEM(FetchModule):
                     data_type="geotiff",
                     agency="NRCAN",
                     title=f"HRDEM Mosaic {tile_id}",
+                    **entry_geometry_fields(
+                        feat.get("geometry"),
+                        source="stac_item_geometry",
+                        kind="footprint",
+                    ),
                 )
 
         except Exception as e:
