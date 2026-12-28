@@ -68,11 +68,20 @@ NAMESPACES = {
 logger = logging.getLogger(__name__)
 
 
-def _stream_gzip_response(response, output, chunk_size=8192, check_cancelled=None):
+def _stream_gzip_response(
+    response,
+    output,
+    chunk_size=8192,
+    check_cancelled=None,
+    progress=None,
+    raw_output=None,
+):
     """Stream a gzip-encoded HTTP response into a decoded output file.
 
-    Supports concatenated gzip members and returns the number of encoded
-    bytes received.
+    Decodes here, not in urllib3, because urllib3 accepts a truncated gzip
+    stream when the response has no Content-Length. Supports concatenated gzip
+    members and returns the number of encoded bytes received. ``raw_output``
+    also receives the bytes as sent.
     """
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
     encoded_size = 0
@@ -86,6 +95,10 @@ def _stream_gzip_response(response, output, chunk_size=8192, check_cancelled=Non
                 continue
 
             encoded_size += len(chunk)
+            if progress is not None:
+                progress(len(chunk))
+            if raw_output is not None:
+                raw_output.write(chunk)
             pending = chunk
 
             while pending:
@@ -109,11 +122,7 @@ def _stream_gzip_response(response, output, chunk_size=8192, check_cancelled=Non
                 else:
                     pending = b""
 
-    except (
-        urllib3.exceptions.ProtocolError,
-        urllib3.exceptions.ReadTimeoutError,
-        urllib3.exceptions.IncompleteRead,
-    ) as exc:
+    except urllib3.exceptions.HTTPError as exc:
         raise IncompleteDownloadError(
             "Connection interrupted while reading gzip response"
         ) from exc
@@ -124,6 +133,9 @@ def _stream_gzip_response(response, output, chunk_size=8192, check_cancelled=Non
 
     return encoded_size
 
+
+# Content-Encoding values that urllib3 may decode.
+_CONTENT_CODINGS = {"gzip", "x-gzip", "deflate", "br", "zstd"}
 
 # Retry policy for transient failures: exponential backoff with full jitter.
 # The wait before retry n is uniform in [0, min(RETRY_BACKOFF_CAP, 2**n)] seconds,
@@ -196,6 +208,23 @@ def fetches_callback(r: List[Any]):
     """
 
     pass
+
+
+def _explicit_accept_encoding(headers, session_headers) -> bool:
+    """Whether the caller chose an Accept-Encoding for a file download.
+
+    Per-request headers win over session headers. A session value counts only
+    if it differs from the default that Requests puts on every session.
+    """
+
+    if any(name.lower() == "accept-encoding" for name in headers):
+        return True
+
+    default = requests.utils.default_headers()["Accept-Encoding"]
+    return any(
+        name.lower() == "accept-encoding" and value not in (None, default)
+        for name, value in session_headers.items()
+    )
 
 
 def validate_content_range(response, expected_start):
@@ -1563,6 +1592,8 @@ class Fetch:
 
         part_fn = Path(f"{dst_fn}.part")
         lock_fn = Path(f"{dst_fn}.lock")
+        decoded_fn = Path(f"{part_fn}.decoded")
+        raw_fn = Path(f"{part_fn}.encoded")
 
         if not overwrite and dst_fn.exists():
             if not check_size or dst_fn.stat().st_size > 0:
@@ -1582,9 +1613,11 @@ class Fetch:
             headers = self.headers.copy()
             headers.pop("Range", None)
             # Content-Length and Range count bytes of the encoded response, but
-            # iter_content() writes decoded bytes. Request identity so they
-            # match, keeping any caller value (header names ignore case).
-            if not any(name.lower() == "accept-encoding" for name in headers):
+            # the file holds decoded bytes. Request identity so they match,
+            # unless the caller chose an encoding.
+            if not _explicit_accept_encoding(
+                headers, getattr(self.session, "headers", {})
+            ):
                 headers["Accept-Encoding"] = "identity"
 
             mode = "wb"
@@ -1634,69 +1667,45 @@ class Fetch:
                     resume_pos = 0
                     mode = "wb"
 
-                content_encoding = response.headers.get("Content-Encoding", "")
-                encodings = [
+                codings = [
                     item.strip().lower()
-                    for item in content_encoding.split(",")
-                    if item.strip()
+                    for item in response.headers.get("Content-Encoding", "").split(",")
+                    if item.strip().lower() not in ("", "identity")
                 ]
+                # Other labels (e.g. "none") are passed through undecoded.
+                encoded = any(item in _CONTENT_CODINGS for item in codings)
 
-                is_gzip = encodings == ["gzip"]
-
-                if encodings and not is_gzip and encodings != ["identity"]:
-                    raise FetchError(
-                        f"Unsupported HTTP Content-Encoding: {content_encoding}"
-                    )
-
-                if is_gzip:
-                    # A decoded partial file cannot be resumed using HTTP Range offsets.
-                    if resume_pos > 0:
-                        part_fn.unlink(missing_ok=True)
-                        raise RetryRangeReset()
-
-                    if response.status_code == 206:
+                if encoded and response.status_code == 206:
+                    # Range offsets count encoded bytes, which are not on disk.
+                    if resume_pos == 0:
                         raise FetchError(
-                            "Unexpected partial response with gzip Content-Encoding"
+                            f"Unexpected encoded partial response: {self.url}"
                         )
+                    part_fn.unlink(missing_ok=True)
+                    raise RetryRangeReset()
 
+                if response.status_code == 206:
+                    total_size = validate_content_range(response, resume_pos)
+                else:
                     total_size = int(response.headers.get("Content-Length", 0))
 
-                    try:
-                        with open(part_fn, "wb") as output:
-                            encoded_size = _stream_gzip_response(
-                                response, output, check_cancelled=self._check_cancelled
-                            )
-
-                    except zlib.error as exc:
-                        part_fn.unlink(missing_ok=True)
-                        raise FetchError(f"Invalid gzip response: {exc}") from exc
-
-                    except Exception:
-                        # Never retain a decoded partial gzip file for HTTP Range resume.
-                        part_fn.unlink(missing_ok=True)
-                        raise
-
-                    if check_size and total_size > 0:
-                        if encoded_size < total_size:
-                            part_fn.unlink(missing_ok=True)
-                            raise IncompleteDownloadError(
-                                f"Incomplete gzip download: {encoded_size}/{total_size}"
-                            )
-
-                        if encoded_size > total_size:
-                            part_fn.unlink(missing_ok=True)
-                            raise FetchError(
-                                f"Gzip download exceeds expected size: "
-                                f"{encoded_size}/{total_size}"
-                            )
-
+                # Decoded output never goes to .part, so it is never resumed,
+                # even if the process is killed.
+                if encoded:
+                    part_fn.unlink(missing_ok=True)
+                    output_fn, mode = decoded_fn, "wb"
                 else:
-                    if response.status_code == 206:
-                        total_size = validate_content_range(response, resume_pos)
-                    else:
-                        total_size = int(response.headers.get("Content-Length", 0))
+                    output_fn = part_fn
 
-                    with open(part_fn, mode) as output:
+                try:
+                    received = 0
+                    # A server may label a real .gz file as gzip encoded, so
+                    # keep the bytes as sent too.
+                    keep_raw = codings in (["gzip"], ["x-gzip"]) and (
+                        dst_fn.suffix.lower() in (".gz", ".tgz")
+                    )
+
+                    with open(output_fn, mode) as output:
                         with tqdm(
                             desc=utils.format_dataset_id(self.url),
                             total=total_size,
@@ -1707,15 +1716,38 @@ class Fetch:
                             unit_divisor=1024,
                             leave=False,
                         ) as pbar:
-                            for chunk in response.iter_content(chunk_size=8192):
-                                self._check_cancelled()
+                            if codings in (["gzip"], ["x-gzip"]):
+                                raw_output = open(raw_fn, "wb") if keep_raw else None
+                                try:
+                                    received = _stream_gzip_response(
+                                        response,
+                                        output,
+                                        check_cancelled=self._check_cancelled,
+                                        progress=pbar.update,
+                                        raw_output=raw_output,
+                                    )
+                                finally:
+                                    if raw_output is not None:
+                                        raw_output.close()
+                            else:
+                                for chunk in response.iter_content(chunk_size=8192):
+                                    self._check_cancelled()
 
-                                if chunk:
-                                    output.write(chunk)
-                                    pbar.update(len(chunk))
+                                    if encoded:
+                                        # Progress and size count bytes received.
+                                        received = response.raw.tell()
+                                        pbar.update(received - pbar.n)
+
+                                    if chunk:
+                                        output.write(chunk)
+                                        if not encoded:
+                                            pbar.update(len(chunk))
+
+                                if encoded:
+                                    received = response.raw.tell()
 
                     if check_size and total_size > 0:
-                        actual_size = part_fn.stat().st_size
+                        actual_size = received if encoded else output_fn.stat().st_size
 
                         if actual_size < total_size:
                             raise IncompleteDownloadError(
@@ -1727,10 +1759,24 @@ class Fetch:
                                 f"Download exceeds expected size: "
                                 f"{actual_size}/{total_size}"
                             )
-            self._check_cancelled()
 
-            os.replace(part_fn, dst_fn)
-            return 0
+                    self._check_cancelled()
+
+                    if keep_raw:
+                        # Not gzip inside: the response body was the file itself.
+                        with open(decoded_fn, "rb") as decoded:
+                            if decoded.read(2) != b"\x1f\x8b":
+                                output_fn = raw_fn
+
+                    os.replace(output_fn, dst_fn)
+                    return 0
+
+                except (zlib.error, requests.exceptions.ContentDecodingError) as exc:
+                    raise FetchError(f"Invalid encoded response: {exc}") from exc
+
+                finally:
+                    decoded_fn.unlink(missing_ok=True)
+                    raw_fn.unlink(missing_ok=True)
 
         try:
             with lock:

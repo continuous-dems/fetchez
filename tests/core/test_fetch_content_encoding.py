@@ -3,6 +3,7 @@
 import gzip
 import os
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -220,3 +221,143 @@ def test_decodes_concatenated_gzip_members(server, tmp_path):
 
     assert fetch.fetch_file(dst, verbose=False) == 0
     assert dst.read_bytes() == b"first member\nsecond member\n"
+
+
+class _Fixed(BaseHTTPRequestHandler):
+    """Sends server.body with server.coding, whatever the request asks for."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.requests.append(self.headers)
+        self.send_response(200)
+        self.send_header("Content-Encoding", self.server.coding)
+        if self.server.length:
+            self.send_header("Content-Length", str(len(self.server.body)))
+        self.end_headers()
+        self.wfile.write(self.server.body)
+
+
+@pytest.fixture
+def fixed(server):
+    server.RequestHandlerClass = _Fixed
+    server.length = True
+    return server
+
+
+@pytest.mark.parametrize("length", [True, False])
+@pytest.mark.parametrize(
+    "coding,body",
+    [
+        ("deflate", zlib.compress(TEXT)),
+        ("x-gzip", GZ_FILE),
+        ("none", TEXT),
+        ("utf-8", TEXT),
+    ],
+)
+def test_other_codings_still_work(fixed, tmp_path, coding, body, length):
+    fixed.coding, fixed.body, fixed.length = coding, body, length
+    assert _fetch(fixed, "/x", tmp_path / "out") == 0
+    assert (tmp_path / "out").read_bytes() == TEXT
+    assert [p.name for p in tmp_path.glob("out.*") if p.suffix != ".lock"] == []
+
+
+@pytest.mark.parametrize("name", ["a.gz", "a.tgz"])
+@pytest.mark.parametrize("length", [True, False])
+def test_mislabelled_gz_file_is_saved_as_sent(fixed, tmp_path, name, length):
+    fixed.coding, fixed.body, fixed.length = "gzip", GZ_FILE, length
+    assert _fetch(fixed, "/x", tmp_path / name) == 0
+    assert (tmp_path / name).read_bytes() == GZ_FILE
+
+
+def test_gzip_encoded_gz_file_is_decoded_once(fixed, tmp_path):
+    fixed.coding, fixed.body = "gzip", gzip.compress(GZ_FILE, mtime=0)
+    assert _fetch(fixed, "/x", tmp_path / "a.gz") == 0
+    assert (tmp_path / "a.gz").read_bytes() == GZ_FILE
+
+
+@pytest.mark.parametrize("length", [True, False])
+@pytest.mark.parametrize(
+    "coding,body",
+    [
+        ("gzip", GZ_FILE[:-10]),
+        ("gzip", b"not gzip" * 10),
+        ("gzip", b""),
+        ("deflate", b"not deflate" * 10),
+    ],
+)
+def test_bad_encoded_response_is_rejected(fixed, tmp_path, coding, body, length):
+    fixed.coding, fixed.body, fixed.length = coding, body, length
+    with pytest.raises(core.FetchError):
+        _fetch(fixed, "/x", tmp_path / "out")
+    assert [p.name for p in tmp_path.iterdir() if p.suffix != ".lock"] == []
+
+
+@pytest.mark.parametrize("coding", ["gzip", "deflate"])
+def test_failed_replace_leaves_nothing_to_resume(fixed, tmp_path, monkeypatch, coding):
+    fixed.coding = coding
+    fixed.body = GZ_FILE if coding == "gzip" else zlib.compress(TEXT)
+
+    def fail(*args):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(core.os, "replace", fail)
+    with pytest.raises(OSError, match="replace failed"):
+        _fetch(fixed, "/x", tmp_path / "out")
+    assert [p.name for p in tmp_path.iterdir() if p.suffix != ".lock"] == []
+
+
+@pytest.mark.parametrize("coding", ["gzip", "deflate"])
+def test_progress_counts_encoded_bytes(fixed, tmp_path, monkeypatch, coding):
+    fixed.coding = coding
+    fixed.body = GZ_FILE if coding == "gzip" else zlib.compress(TEXT)
+    bars = []
+
+    class Bar:
+        def __init__(self, total=None, initial=0, **kwargs):
+            self.total, self.n = total, initial
+            bars.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def update(self, amount):
+            self.n += amount
+
+    monkeypatch.setattr(core, "tqdm", Bar)
+    assert _fetch(fixed, "/x", tmp_path / "out") == 0
+    assert bars[0].n == bars[0].total == len(fixed.body)
+
+
+@pytest.mark.parametrize(
+    "session_value,header_value,sent",
+    [
+        (None, None, "identity"),
+        ("gzip", None, "gzip"),
+        ("gzip", "identity", "identity"),
+        ("identity", "gzip", "gzip"),
+    ],
+)
+def test_accept_encoding_precedence(
+    server, tmp_path, session_value, header_value, sent
+):
+    url = f"http://127.0.0.1:{server.server_port}/data.csv"
+    headers = {"Accept-Encoding": header_value} if header_value else None
+    fetch = core.Fetch(url, headers=headers)
+    if session_value:
+        fetch.session.headers["Accept-Encoding"] = session_value
+    assert fetch.fetch_file(tmp_path / "out", verbose=False) == 0
+    assert server.requests[0].get_all("Accept-Encoding") == [sent]
+    assert (tmp_path / "out").read_bytes() == TEXT
+
+
+@pytest.mark.parametrize("path", ["/data.xyz.gz", "/data.xyz.gz?forcegzip"])
+def test_temp_files_from_a_killed_run_are_ignored(server, tmp_path, path):
+    (tmp_path / "a.gz.part.encoded").write_bytes(b"stale")
+    (tmp_path / "a.gz.part.decoded").write_bytes(b"stale")
+    assert _fetch(server, path, tmp_path / "a.gz") == 0
+    assert (tmp_path / "a.gz").read_bytes() == GZ_FILE
