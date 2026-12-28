@@ -113,6 +113,10 @@ class PipelinePlan:
         return self.config.get("execution", {}).get("threads", 1)
 
     @property
+    def tries(self):
+        return self.config.get("execution", {}).get("tries")
+
+    @property
     def discover_only(self):
         return self.config.get("execution", {}).get("discover_only", False)
 
@@ -145,11 +149,12 @@ class PipelinePlan:
             self.modules,
             threads=self.threads,
             global_hooks=self.global_hooks,
-            ignore_failures=self.ignore_failures,
+            ignore_failures=context.ignore_failures,
             context=context,
             discover=True,
             discover_only=self.discover_only,
             inputs=inputs,
+            tries=self.tries,
         )
 
 

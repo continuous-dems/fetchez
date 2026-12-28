@@ -1157,6 +1157,37 @@ class BundleRegistry(YamlRegistry):
         return signature
 
     @staticmethod
+    def _apply_bundle_args(modules, user_args, *, target):
+        """Override explicitly configured arguments across bundle members."""
+
+        overrides = {key: value for key, value in user_args.items() if key != "weight"}
+
+        unmatched = set(overrides)
+
+        for module in modules:
+            args = module.get("args", {})
+
+            applicable = {key: value for key, value in overrides.items() if key in args}
+
+            if applicable:
+                module["args"] = {
+                    **args,
+                    **_copy_config(applicable),
+                }
+
+                unmatched.difference_update(applicable)
+
+        if unmatched:
+            raise ValueError(
+                # logger.debug(
+                f"Bundle '{target}' has no configured arguments matching: "
+                f"{', '.join(sorted(unmatched))}. "
+                "Use explicit module overrides to introduce new arguments."
+            )
+
+        return modules
+
+    @staticmethod
     def _apply_bundle_hooks(child_hooks, user_hooks):
         """Apply bundle-level hooks to a child module.
 
@@ -1266,6 +1297,13 @@ class BundleRegistry(YamlRegistry):
                             child_expanded,
                             selectors,
                             context=f"Bundle '{target}'",
+                        )
+
+                    if user_args:
+                        child_expanded = cls._apply_bundle_args(
+                            child_expanded,
+                            user_args,
+                            target=target,
                         )
 
                     for child_mod in child_expanded:
