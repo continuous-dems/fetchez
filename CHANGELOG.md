@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.4 - 12-28-26]
+
+### Added
+
+- Keep provider footprints on AusSeabed, CDSE and earthaccess module entries.
+- Add discovery geometry to NASADEM, HRDEM and Maxar module entries.
+
 ### Fixed
 
 - `atomic_output` no longer makes every output readable only by its owner. New files get default permissions, and replaced files keep the permissions they had.
