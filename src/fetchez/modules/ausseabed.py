@@ -16,10 +16,30 @@ from pathlib import PurePosixPath
 from urllib.parse import urlencode, urlsplit, unquote
 from urllib.request import Request, urlopen
 
+from fetchez.fred import entry_geometry_fields
 from fetchez.modules import FetchModule
 from fetchez.utils.misc import str2bool
 
 logger = logging.getLogger(__name__)
+
+
+def _footprint(geometries):
+    """Union the WFS geometries of every index record that shares one file."""
+    from shapely.errors import GEOSException
+    from shapely.geometry import mapping, shape
+    from shapely.ops import unary_union
+
+    shapes = []
+    for geometry in geometries:
+        try:
+            candidate = shape(geometry)
+        except (AttributeError, GEOSException, KeyError, TypeError, ValueError):
+            continue
+        if not candidate.is_empty and candidate.is_valid:
+            shapes.append(candidate)
+    if not shapes:
+        return None
+    return mapping(shapes[0] if len(shapes) == 1 else unary_union(shapes))
 
 
 class AusSeabed(FetchModule):
@@ -225,11 +245,13 @@ class AusSeabed(FetchModule):
                         "properties": p,
                     }
                     if url not in assets:
-                        assets[url] = (filename, dtype, [record])
+                        assets[url] = (filename, dtype, [record], [])
                     elif record not in assets[url][2]:
                         assets[url][2].append(record)
+                    if feature.get("geometry"):
+                        assets[url][3].append(feature["geometry"])
 
-        for url, (filename, dtype, records) in assets.items():
+        for url, (filename, dtype, records, geometries) in assets.items():
             p = records[0]["properties"]
             # Always disambiguate by URL, independent of AOI or discovery order.
             stem = PurePosixPath(filename).stem
@@ -246,6 +268,11 @@ class AusSeabed(FetchModule):
                     "license": p.get("LEGAL_CONSTRAINTS"),
                     "ausseabed": records,
                 },
+                **entry_geometry_fields(
+                    _footprint(geometries),
+                    source="wfs_feature_geometry",
+                    kind="footprint",
+                ),
             )
         if skipped:
             logger.warning(
