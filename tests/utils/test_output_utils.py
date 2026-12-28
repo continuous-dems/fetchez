@@ -1,3 +1,6 @@
+import os
+import stat
+
 import pytest
 from fetchez.utils import output_name, atomic_output
 
@@ -50,3 +53,33 @@ def test_no_overwrite(tmp_path):
     with pytest.raises(FileExistsError):
         with atomic_output(target, overwrite=False):
             pass
+
+
+@pytest.fixture
+def umask():
+    previous = os.umask(0o022)
+    yield os.umask
+    os.umask(previous)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+@pytest.mark.parametrize("mask, expected", [(0o022, 0o644), (0o002, 0o664)])
+def test_atomic_new_output_uses_umask(tmp_path, umask, mask, expected):
+    umask(mask)
+    target = tmp_path / "out.tif"
+    with atomic_output(target) as tmp:
+        tmp.write_bytes(b"new")
+    assert stat.S_IMODE(target.stat().st_mode) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664])
+def test_atomic_replacement_keeps_permissions(tmp_path, umask, mode):
+    target = tmp_path / "out.tif"
+    target.write_bytes(b"old")
+    target.chmod(mode)
+    with atomic_output(target) as tmp:
+        assert stat.S_IMODE(tmp.stat().st_mode) == 0o600
+        tmp.write_bytes(b"new")
+    assert target.read_bytes() == b"new"
+    assert stat.S_IMODE(target.stat().st_mode) == mode
