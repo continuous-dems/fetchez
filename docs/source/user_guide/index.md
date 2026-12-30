@@ -49,6 +49,8 @@ Jump directly to the reference material:
 If you're integrating Fetchez into another project or building an extension:
 
 * **[Spatial Regions and Increments](spatial.md)** — Reuse shared spatial primitives for region handling, grid alignment, and CRS-aware increment conversion
+* **[Identity Guide](identity_guide.md)** — Understand stable identities used in reproducible workflows
+* **[Artifacts](artifacts.md)** — Register, discover, validate, and reuse generated outputs
 * **[Plugins & Extensions](plugins_and_extensions.md)** — Register local plugins or create distributable extensions
 * **[Contributor Guide](../contribute/index.md)** — Contribute upstream or develop custom modules, hooks, and readers
 
@@ -80,6 +82,7 @@ hooks_and_presets
 streams
 recipes
 identity_guide
+artifacts
 modifiers
 schemas
 plugins_and_extensions

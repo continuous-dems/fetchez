@@ -10,11 +10,11 @@ These hooks are useful when a workflow generates intermediate products, needs su
 
 ## Hook reference
 
-| Hook | Default stage | Other supported stages | Purpose |
-| --- | --- | --- | --- |
-| `focus-sink` (`focus_sink`) | `collection` | No additional stages declared | Focus on named entry-level or catalog artifacts |
-| `stash-entries` (`stash_entries`) | `collection` | `manifest`, `finalize` | Save the current entry list |
-| `restore-entries` (`restore_entries`) | `collection` | `manifest`, `finalize` | Restore or merge a saved entry list |
+| Hook                                  | Default stage | Other supported stages        | Purpose                                         |
+|---------------------------------------|---------------|-------------------------------|-------------------------------------------------|
+| `focus-sink` (`focus_sink`)           | `collection`  | No additional stages declared | Focus on named entry-level or catalog artifacts |
+| `stash-entries` (`stash_entries`)     | `collection`  | `manifest`, `finalize`        | Save the current entry list                     |
+| `restore-entries` (`restore_entries`) | `collection`  | `manifest`, `finalize`        | Restore or merge a saved entry list             |
 
 `stash-entries` and `restore-entries` use execution-scoped storage in `FetchContext`. They do not require the original module to remain in the active entries. In a recipe, use **global hooks** when working with entries from multiple modules; module-local hooks see entries in their own scope.
 
@@ -70,6 +70,8 @@ Nested dictionaries, lists, and live objects such as streams are **not deep-copi
 
 `focus-sink` selects a named artifact and turns its path into an active file entry for subsequent hooks. It discovers matches from **both** the `artifacts` mappings of currently active entries and `self.context.artifacts`, the execution-scoped artifact catalog. Catalog entries remain discoverable even after an earlier hook has filtered out or replaced their originating pipeline entries.
 
+For registration, ownership, and persistent reuse of generated outputs, see [Artifacts](../artifacts.md).
+
 ### Register and focus an entry-level artifact
 
 Existing hooks can continue to register artifacts directly on an entry:
@@ -110,6 +112,37 @@ A later global collection hook can then focus on it:
 
 The artifact remains available even if there are **no active source entries** at that point. No `scratch` module needs to be added explicitly to the recipe: `run_fetchez()` creates a designated runtime Scratch instance for this purpose.
 
+### Fallback and required artifacts
+
+Use `fallback` when an upstream operation may legitimately produce no output. For example, a Globato workflow may produce a modified elevation stack only when a tile contains river cells:
+
+```yaml
+- name: focus-sink
+  args:
+    target: river_stack
+    fallback: multi_stack
+    required: true
+```
+
+The artifact names above are illustrative; they must match the names published by upstream hooks. The equivalent CLI hook specification is:
+
+```bash
+--hook focus-sink:target=river_stack,fallback=multi_stack,required=true
+```
+
+Resolution is collection-wide: the hook searches both active entries and the catalog for `target` before trying `fallback`. If any target entries can be resolved, only those entries are returned. The fallback is a single alternative name, not an additional source of entries.
+
+| Resolution                                    | Result                                     |
+|-----------------------------------------------|--------------------------------------------|
+| Target resolves                               | Focus on target only                       |
+| Target does not resolve, fallback resolves    | Focus on fallback only                     |
+| Neither resolves, `required: false` (default) | Warn and return original entries unchanged |
+| Neither resolves, `required: true`            | Raise `RuntimeError`                       |
+
+If `target` is omitted, the hook warns and passes through by default, or raises `ValueError` with `required: true`; a fallback alone is not sufficient. `required` can also be used without a fallback to assert that an expected output was registered. Exceptions follow the runtime's normal hook failure policy.
+
+Resolution means finding a registered path with usable runtime ownership. This hook does not check file existence, validate file contents, or recover from arbitrary upstream errors. Publish artifacts only after successful output creation.
+
 ### How focused entries are represented
 
 For each distinct selected path, `focus-sink` constructs an entry with:
@@ -119,18 +152,18 @@ For each distinct selected path, `focus-sink` constructs an entry with:
 - An `artifacts` mapping: preserved from the originating active entry for entry-level artifacts, or `{target: path}` for catalog-only artifacts.
 - For catalog-derived entries, `artifact_name` and `artifact_owner` fields recording the catalog metadata (`artifact_owner` can be `None`).
 
-Duplicate paths are emitted once. The hook processes active entry artifacts first, followed by catalog records; the first occurrence establishes the resulting entry and runtime owner. If `target` is omitted, or no matching usable artifact is found, it warns and passes the original entries through unchanged.
+Duplicate paths are emitted once. The hook processes active entry artifacts first, followed by catalog records; the first occurrence establishes the resulting entry and runtime owner. The selected name is the actual target or fallback, not necessarily the preferred target.
 
 ### Artifact producer versus runtime owner
 
 The artifact catalog's `owner` field describes an **identified producer**; a missing owner (`None`) is meaningful and is not silently replaced with `"scratch"`. Fetchez still requires an owning module object for each active `(module, entry)` pair, however. When a catalog artifact becomes a focused entry, `focus-sink` resolves that *runtime entry owner* as follows:
 
-| Artifact source / producer | Runtime owner of focused entry |
-| --- | --- |
-| Artifact attached to an active entry | That entry's module |
+| Artifact source / producer                       | Runtime owner of focused entry                                             |
+|--------------------------------------------------|----------------------------------------------------------------------------|
+| Artifact attached to an active entry             | That entry's module                                                        |
 | Catalog record with a recognized module owner ID | The corresponding source module (from active entries or the compiled plan) |
-| Catalog record with `owner=None` | Execution's designated `Scratch` instance |
-| Catalog record with an unknown module owner ID | Execution's `Scratch` instance, with a warning |
+| Catalog record with `owner=None`                 | Execution's designated `Scratch` instance                                  |
+| Catalog record with an unknown module owner ID   | Execution's `Scratch` instance, with a warning                             |
 
 `Scratch` is a valid owner during subsequent grouped-stage processing, but is **not** included in ordinary module discovery or acquisition. Its job here is to carry an already-generated entry through the pipeline, **not** to assert that it created the underlying artifact. The original catalog record remains unchanged.
 
@@ -174,18 +207,7 @@ if self.context.stashes.has("before_processing"):
     entries = self.context.stashes.get("before_processing")
 ```
 
-For generated outputs, publish only after successful completion; `focus-sink` can retrieve the registered path even if the producing entry has since left the active pipeline:
-
-```python
-self.context.artifacts.publish(
-    "qc-report", "/outputs/quality_report.json", metadata={"kind": "qc"}
-)
-
-reports = self.context.artifacts.find("qc-report")
-# Each result is an Artifact record with .name, .path, .owner, .metadata.
-```
-
-The catalog also provides `get(name, owner=...)` for an unambiguous single result; it raises `KeyError` if none match and `ValueError` if several match. Artifacts are execution-scoped, not a durable cross-run index. Publication does not verify that a file exists, so producer hooks should register outputs only after they have been successfully created.
+For publishing and querying generated outputs in Python, see [Artifacts](../artifacts.md).
 
 The context storage API also supports `keys()` to inspect saved names. Direct calls to `get()` with an unknown key raise `KeyError`; the `restore-entries` hook instead warns and passes entries through unchanged.
 
@@ -193,13 +215,15 @@ At present, these hooks receive and return lists of `(module, entry)` pairs unde
 
 ## Configuration summary
 
-| Hook | Argument | Default | Behavior |
-| --- | --- | --- | --- |
-| `focus-sink` | `target` | `None` | Artifact name to select from active entries and `context.artifacts` |
-| `stash-entries` | `key` | `default` | Name under which to save the current entries |
-| `restore-entries` | `key` | `default` | Name of the saved entries to retrieve |
-| `restore-entries` | `merge` | `false` | Append saved entries to current entries instead of replacing them |
-| `stash-entries`, `restore-entries` | `stage` | `collection` | May also be set to `manifest` or `finalize` |
+| Hook                               | Argument   | Default      | Behavior                                                            |
+|------------------------------------|------------|--------------|---------------------------------------------------------------------|
+| `focus-sink`                       | `target`   | `None`       | Artifact name to select from active entries and `context.artifacts` |
+| `focus-sink`                       | `fallback` | `None`       | Alternative artifact name if target cannot be resolved              |
+| `focus-sink`                       | `required` | `false`      | Raise if no configured artifact resolves                            |
+| `stash-entries`                    | `key`      | `default`    | Name under which to save the current entries                        |
+| `restore-entries`                  | `key`      | `default`    | Name of the saved entries to retrieve                               |
+| `restore-entries`                  | `merge`    | `false`      | Append saved entries to current entries instead of replacing them   |
+| `stash-entries`, `restore-entries` | `stage`    | `collection` | May also be set to `manifest` or `finalize`                         |
 
 For registered metadata and available arguments, use:
 

@@ -34,7 +34,7 @@ class FocusSink(FetchHook):
 
     Usage:
       --hook focus-sink:target=blended_checkpoint
-      --hook focus-sink:target=river_bathy:fallback=multi_stack:required=true
+      --hook focus-sink:target=river_stack,fallback=multi_stack,required=true
     """
 
     name = "focus-sink"
@@ -49,6 +49,10 @@ class FocusSink(FetchHook):
         self.target = target
         self.fallback = fallback
         self.required = str2bool(required)
+        if self.required is None:
+            raise ValueError(
+                f"The required argument must indicate True or False, got {required}"
+            )
 
     def run(self, entries):
         if not self.target:
