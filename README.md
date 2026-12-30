@@ -19,11 +19,9 @@
 
 ---
 
-**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data.
+**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data; providing a common foundation for building, reproducing and sharing geospatial data workflows.
 
 Access data from established scientific repositories, configure your own remote data sources, or work with existing local files. Combine data sources and processing components into reusable workflows using the command line, Python, or declarative YAML.
-
-Fetchez provides a common foundation for building, reproducing and sharing geospatial data workflows.
 
 Use the same building blocks from the **command line**, **Python**, or **YAML**. Combine data sources with processing hooks, save workflows as recipes, and share reusable configurations with colleagues. Fetchez handles the data plumbing so you can focus on what to do with the data.
 
