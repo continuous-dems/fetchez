@@ -7,15 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.5 - 12-30-26]
+
 ### Added
 
 - Add `fallback` and `required` options to `focus-sink` for conditional artifact selection and runtime artifact requirements.
 - Expand the pipeline focus and entry stash documentation with artifact fallback and failure-handling examples.
 - Add an Artifacts user guide covering execution-scoped artifact registration, persistent artifact bundles, cache lifecycle, receipts, integrity verification, and domain validation.
 
-### Updated
+### Changed
 
 - Update README and RTD intro documentaion.
+- Label dataset bounding boxes with `geometry_kind="bounding_box"` in `wadnr`
+- Log and drop an entry's invalid geometry in the `inventory` hook.
+- Keep tile index CRS on footprints so projected indexes don't break `inventory`.
 
 ### Fixed
 
