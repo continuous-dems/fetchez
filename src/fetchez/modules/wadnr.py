@@ -170,6 +170,10 @@ class WADNR(FetchModule):
                     data_type="lidar",
                     title=f"{project_name} - {product}",
                     geometry=_polygon(coverage),
+                    # The portal only publishes dataset bounding boxes, not footprints;
+                    # label them so inventory readers don't mistake them for coverage.
+                    geometry_kind="bounding_box",
+                    geometry_source="wa_dnr_catalog_bounds",
                     metadata={
                         "project_id": project_id,
                         "project_name": project_name,
