@@ -3,11 +3,12 @@ import pytest
 import requests
 import logging
 from fetchez.modules.nasadem import NASADEM, HEADERS
+from fetchez.spatial import Region
 
 logger = logging.getLogger(__name__)
 
 # A sample region (Colorado)
-SAMPLE_REGION = (-105.5, -104.5, 39.5, 40.5)
+SAMPLE_REGION = Region(-105.5, -104.5, 39.5, 40.5)
 
 
 @pytest.mark.health
