@@ -89,7 +89,7 @@ These terms describe different parts of the pipeline:
 | `data_type` | Generic representation of an entry | `raster`, `vector`, `archive` |
 | `profile` | Selected reader and its default options | A registered CSV profile |
 | Reader | Implementation that decodes the source | CSV reader implementation |
-| `stream_type` | Representation produced by the reader | `list-stream`, `point-stream`, `raster-stream` |
+| `stream_type` | Representation produced by the reader | `list-stream`, `point-stream`, `raster-stream`, `vector-stream` |
 
 A data type does not necessarily select a domain-specific interpretation. A raster might contain elevation, imagery, or weather information. An explicit profile lets the caller select the intended reader and configuration.
 
