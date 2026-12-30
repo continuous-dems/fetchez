@@ -267,6 +267,9 @@ class DAV(FetchModule):
                         is_bathy=is_bathy,
                         year=year,
                         geometry=geometry_wkb[i],
+                        # Tile indexes are often in a projected CRS (UTM, state
+                        # plane); without this the footprint is read as WGS84.
+                        geometry_crs=target_crs.to_string(),
                     )
 
         except Exception as e:

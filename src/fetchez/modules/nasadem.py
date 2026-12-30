@@ -12,8 +12,9 @@ Fetch NASA Digital Elevation Model (NASADEM) data via OpenTopography.
 """
 
 import math
+from fetchez.fred import entry_geometry_fields
 from fetchez.modules import FetchModule
-from fetchez import cli
+from fetchez import cli, spatial
 
 # OpenTopography S3 Mirror (Public)
 NASADEM_BASE_URL = (
@@ -96,13 +97,18 @@ class NASADEM(FetchModule):
                 # Construct URL
                 url = f"{NASADEM_BASE_URL}/{fname}?token="
 
-                # Add to results
+                # Add to results, with the 1x1 degree cell the tile name encodes
                 self.add_entry_to_results(
                     url=url,
                     dst_fn=fname,
                     data_type="gtif",
                     agency="NASA / OpenTopography",
                     title=f"NASADEM Tile {y}/{x}",
+                    **entry_geometry_fields(
+                        spatial.region_to_geojson_geom((x, x + 1, y, y + 1)),
+                        source="nasadem_tile_name",
+                        kind="bounding_box",
+                    ),
                 )
 
         return self

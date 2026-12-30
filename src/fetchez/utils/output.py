@@ -13,10 +13,11 @@ Utility functions for general output operations.
 
 import os
 import logging
-import tempfile
+import shutil
+import uuid
 from pathlib import Path
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import string
 
 
@@ -86,6 +87,7 @@ def atomic_output(destination, *, suffix=None, overwrite=True):
 
     The caller must fully close any writer before leaving the block. On error,
     the temporary file is removed and an existing destination remains intact.
+    A new output gets default permissions; a replaced one keeps its permissions.
     This is atomic replacement, not a durable transaction or multi-file commit.
     """
     destination = Path(destination).resolve()
@@ -93,13 +95,14 @@ def atomic_output(destination, *, suffix=None, overwrite=True):
     if not overwrite and destination.exists():
         raise FileExistsError(destination)
 
-    fd, filename = tempfile.mkstemp(
-        prefix=f".{destination.stem}-",
-        suffix=suffix or destination.suffix,
-        dir=destination.parent,
+    # A new output gets the usual umask-derived permissions (mkstemp() would make
+    # it 0600). A replacement stays private until it takes on the permissions of
+    # the output it replaces.
+    mode = 0o600 if destination.exists() else 0o666
+    temporary = destination.with_name(
+        f".{destination.stem}-{uuid.uuid4().hex[:12]}{suffix or destination.suffix}"
     )
-    os.close(fd)
-    temporary = Path(filename)
+    os.close(os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode))
     try:
         yield temporary
         if not temporary.is_file():
@@ -108,6 +111,10 @@ def atomic_output(destination, *, suffix=None, overwrite=True):
             )
         if not overwrite and destination.exists():
             raise FileExistsError(destination)
+        if destination.exists():
+            # Some network and FAT filesystems do not support chmod.
+            with suppress(OSError):
+                shutil.copymode(destination, temporary)
         os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)

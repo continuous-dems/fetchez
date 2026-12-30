@@ -44,6 +44,24 @@ class Inventory(FetchHook):
         if self.out_format not in {"json", "csv", "geojson", "gpkg"}:
             raise ValueError(f"Unsupported inventory format: {self.out_format}")
 
+    @staticmethod
+    def _entry_geometry(mod, entry):
+        """Return the entry's WGS84 geometry, or None if it can't be used.
+
+        One malformed footprint shouldn't sink a whole module's inventory, so a geometry
+        that fails to normalize is logged and the entry is kept without geometry.
+        """
+        try:
+            return entry_geometry(entry)
+        except (ValueError, TypeError) as exc:
+            logger.warning(
+                "Inventory: dropping invalid geometry for %s entry %s: %s",
+                getattr(mod, "name", type(mod).__name__),
+                entry.get("dst_fn") or entry.get("url") or "(unnamed)",
+                exc,
+            )
+            return None
+
     def run(self, entries):
         entries = entries if entries is not None else []
         self.output.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +70,7 @@ class Inventory(FetchHook):
 
         for mod, entry in entries:
             geometry = (
-                entry_geometry(entry)
+                self._entry_geometry(mod, entry)
                 if self.out_format in {"gpkg", "geojson"}
                 else None
             )

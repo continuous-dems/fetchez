@@ -36,6 +36,7 @@ from urllib.parse import unquote, urlsplit
 
 from fetchez import cli
 from fetchez.core import DEFAULT_TRIES
+from fetchez.fred import entry_geometry_fields
 from fetchez.utils import atomic_output
 from fetchez.modules import FetchModule
 
@@ -158,6 +159,49 @@ def _unique_filename(name, granule_id, used):
         n += 1
     used.add(candidate)
     return candidate
+
+
+def _umm_geometry(umm):
+    """Return the granule footprint from UMM-G spatial metadata as GeoJSON.
+
+    Reads ``BoundingRectangles`` and ``GPolygons`` (outer boundaries) from
+    ``SpatialExtent.HorizontalSpatialDomain.Geometry``. Returns ``None`` for
+    other shapes (points, lines, orbits) and for footprints that cross the
+    antimeridian, which a plain longitude/latitude polygon cannot represent.
+    """
+    from shapely.geometry import Polygon, box, mapping
+    from shapely.ops import unary_union
+
+    try:
+        geometry = umm["SpatialExtent"]["HorizontalSpatialDomain"]["Geometry"]
+    except (KeyError, TypeError):
+        return None
+    if not isinstance(geometry, dict):
+        return None
+
+    parts = []
+    try:
+        for rect in geometry.get("BoundingRectangles") or []:
+            west = float(rect["WestBoundingCoordinate"])
+            east = float(rect["EastBoundingCoordinate"])
+            south = float(rect["SouthBoundingCoordinate"])
+            north = float(rect["NorthBoundingCoordinate"])
+            if west > east:
+                return None
+            parts.append(box(west, south, east, north))
+        for gpolygon in geometry.get("GPolygons") or []:
+            points = gpolygon["Boundary"]["Points"]
+            ring = [(float(p["Longitude"]), float(p["Latitude"])) for p in points]
+            lons = [x for x, _ in ring]
+            if len(ring) < 4 or max(lons) - min(lons) > 180:
+                return None
+            parts.append(Polygon(ring))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    if not parts or not all(part.is_valid for part in parts):
+        return None
+    return mapping(unary_union(parts))
 
 
 @cli.cli_opts(
@@ -392,6 +436,9 @@ class EarthAccess(FetchModule):
         for granule in granules:
             meta, umm = _record_meta(granule)
             granule_id = _record_id(meta, umm)
+            geometry_fields = entry_geometry_fields(
+                _umm_geometry(umm), source="cmr_umm_spatial_extent", kind="footprint"
+            )
             for url in self._links_for_granule(granule):
                 name = _unique_filename(_filename(url), granule_id or url, used_names)
                 self.add_entry_to_results(
@@ -409,6 +456,7 @@ class EarthAccess(FetchModule):
                             "url": url,
                         },
                     },
+                    **geometry_fields,
                 )
         return self
 
