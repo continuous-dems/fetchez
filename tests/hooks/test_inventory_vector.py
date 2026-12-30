@@ -1,6 +1,7 @@
 """Offline tests for the vector-capable inventory finalizer."""
 
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -90,8 +91,17 @@ def test_json_handles_shapely_and_nested_metadata(tmp_path, module):
     assert entry["metadata"]["path"] == Path("tile.tif")
 
 
-def test_unknown_crs_with_out_of_range_geometry_fails(tmp_path, module):
-    with pytest.raises(ValueError, match="Entry geometry exceeds WGS84"):
-        Inventory(output=tmp_path / "invalid.geojson").run(
+def test_unknown_crs_with_out_of_range_geometry_is_dropped_with_warning(
+    tmp_path, module, caplog
+):
+    # An out-of-range geometry used to fail the whole inventory; now the entry is kept
+    # without geometry and the problem is logged.
+    output = tmp_path / "invalid.geojson"
+    with caplog.at_level(logging.WARNING, logger="fetchez.hooks.inventory"):
+        Inventory(output=output).run(
             [(module, {"geometry": box(500000, 3700000, 501000, 3701000)})]
         )
+    features = json.loads(output.read_text())["features"]
+    assert len(features) == 1
+    assert features[0]["geometry"] is None
+    assert any("Entry geometry exceeds WGS84" in r.getMessage() for r in caplog.records)

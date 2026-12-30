@@ -176,6 +176,17 @@ def test_entry_uses_direct_download_url_clipped_to_region(fake_fetch, tmp_path):
     )
 
 
+def test_entry_geometry_is_labeled_as_a_bounding_box(fake_fetch, tmp_path):
+    # WA DNR publishes dataset bounding boxes, not footprints (#639 follow-up)
+    mod = make_module(tmp_path)
+    mod.run()
+
+    entry = mod.results[0]
+    assert entry["geometry_kind"] == "bounding_box"
+    assert entry["geometry_source"] == "wa_dnr_catalog_bounds"
+    assert entry["metadata"]["geometry_is_bbox"] is True  # kept for compatibility
+
+
 def test_listing_makes_no_download_requests(fake_fetch, tmp_path):
     make_module(tmp_path, product="all").run()
     assert [url for _, url, _ in fake_fetch.requests] == [wadnr.WA_DNR_PROJECT_URL]
