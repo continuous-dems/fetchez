@@ -13,6 +13,7 @@ Pipeline control hooks for artifact focus.
 
 import logging
 from fetchez.hooks import FetchHook
+from fetchez.utils import str2bool
 from fetchez.utils.artifacts import artifact_owner, paths
 
 logger = logging.getLogger(__name__)
@@ -27,8 +28,13 @@ class FocusSink(FetchHook):
 
     That output_path then becomes the entry['dst_fn']
 
+    If the target cannot be resolved, try the optional fallback artifact.
+    If neither resolves, preserve the original entries unless required is true.
+    Resolution uses registered paths and ownership, not filesystem checks.
+
     Usage:
       --hook focus-sink:target=blended_checkpoint
+      --hook focus-sink:target=river_bathy:fallback=multi_stack:required=true
     """
 
     name = "focus-sink"
@@ -38,15 +44,49 @@ class FocusSink(FetchHook):
     meta_aliases = ["focus_sink"]
     meta_effects = ["modifies-entries", "modifies-artifact", "filters-entries"]
 
-    def __init__(self, target=None, **kwargs):
+    def __init__(self, target=None, fallback=None, required=False, **kwargs):
         super().__init__(**kwargs)
         self.target = target
+        self.fallback = fallback
+        self.required = str2bool(required)
 
     def run(self, entries):
         if not self.target:
+            if self.required:
+                raise ValueError("focus-sink: no target specified.")
+
             logger.warning("No target specified. Ignoring.")
             return entries
 
+        focused = self._resolve_target(entries, self.target)
+        if focused:
+            return focused
+
+        if self.fallback and self.fallback != self.target:
+            focused = self._resolve_target(entries, self.fallback)
+            if focused:
+                logger.info(
+                    "Artifact target %r unavailable; using fallback %r.",
+                    self.target,
+                    self.fallback,
+                )
+                return focused
+
+        message = (
+            f"focus-sink: no artifacts found with resolvable ownership "
+            f"for target {self.target!r}"
+        )
+        if self.fallback:
+            message += f" or fallback {self.fallback!r}"
+
+        if self.required:
+            raise RuntimeError(message)
+
+        logger.warning("%s; passing original entries onward.", message)
+        return entries
+
+    def _resolve_target(self, entries, target):
+        """Return focused entries for one artifact name, or an empty list."""
         new_entries = []
         seen_paths = set()
         owners = {}
@@ -75,10 +115,8 @@ class FocusSink(FetchHook):
                 "url": f"file://{path}",
                 "dst_fn": path,
                 "status": 0,
-                "data_type": f"{self.target}_artifact",
-                "artifacts": (
-                    artifacts if artifacts is not None else {self.target: path}
-                ),
+                "data_type": f"{target}_artifact",
+                "artifacts": (artifacts if artifacts is not None else {target: path}),
             }
 
             if artifact is not None:
@@ -90,15 +128,15 @@ class FocusSink(FetchHook):
         # Retain entry-level ownership and metadata for legacy producers.
         for mod, entry in entries:
             artifacts = entry.get("artifacts") or {}
-            for path in paths(artifacts.get(self.target)):
+            for path in paths(artifacts.get(target)):
                 append(mod, path, artifacts)
 
         # Catalog artifacts survive filtering or replacement of entry lists.
-        catalog = getattr(self.context, "artifacts", None)
+        catalog = getattr(getattr(self, "context", None), "artifacts", None)
 
         if catalog is not None:
-            for artifact in catalog.find(self.target):
-                if artifact.path in seen_paths:
+            for artifact in catalog.find(target):
+                if str(artifact.path) in seen_paths:
                     continue
 
                 # Prefer an explicitly identified source module.
@@ -126,17 +164,10 @@ class FocusSink(FetchHook):
 
                 append(mod, artifact.path, artifact=artifact)
 
-        if not new_entries:
-            logger.warning(
-                "Artifact target %r was not found with resolvable ownership; "
-                "passing original entries onward.",
-                self.target,
+        if new_entries:
+            logger.debug(
+                "Shrunk pipeline to %d %r artifacts.", len(new_entries), target
             )
-            return entries
-
-        logger.debug(
-            "Shrunk pipeline to %d %r artifacts.", len(new_entries), self.target
-        )
         return new_entries
 
 
