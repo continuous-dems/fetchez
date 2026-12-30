@@ -77,9 +77,9 @@ def download_id(entry):
 def fake_fetch(monkeypatch):
     """Stub transport at the FetchModule.make_fetch() boundary.
 
-    Each Fetch owns a real requests cookie jar. The simulated /project
-    response issues the cookie; fetch_file checks that the same session
-    would actually send it to /download.
+    Each session has a real requests cookie jar. The simulated /project
+    response issues the cookie; fetch_file checks that its session would
+    actually send it to /download.
     """
 
     class FakeResponse:
@@ -104,11 +104,17 @@ def fake_fetch(monkeypatch):
         downloads = []
         json_reads = 0
 
-        def __init__(self, url, **kwargs):
+        def __init__(self, url, session=None, **kwargs):
             self.url = url
             self.kwargs = kwargs
-            self.session = requests.Session()
+            self.session = session or requests.Session()
             FakeFetch.instances.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
 
         def fetch_req(self, **kwargs):
             assert self.url == wadnr.WA_DNR_PROJECT_URL
@@ -307,8 +313,8 @@ def test_fetch_entry_initializes_session_after_cached_discovery(fake_fetch, tmp_
 
     initializer, project_url, req_options = fake_fetch.requests[-1]
     downloader, download_url, dst, options = fake_fetch.downloads[0]
-    assert initializer is downloader
-    assert downloader is not fake_fetch.instances[0]
+    assert initializer.session is downloader.session
+    assert downloader.session is not fake_fetch.instances[0].session
     assert project_url == wadnr.WA_DNR_PROJECT_URL
     assert download_url == entry["url"]
     assert dst == Path(entry["dst_fn"])
@@ -414,19 +420,23 @@ def test_wadnr_service_health(tmp_path):
         "No WA DNR DTM datasets found over Tacoma; the project catalog may have changed."
     )
 
-    # Mirror the module's acquisition sequence using the real Fetch session.
+    # Mirror the module's acquisition sequence using real Fetch instances.
     # Do not call fetch_file(): this health check should not transfer a ZIP.
-    fetch = mod.make_fetch(wadnr.WA_DNR_PROJECT_URL, headers=mod.headers)
-    with fetch.session:
-        with fetch.fetch_req(tries=1, timeout=30, read_timeout=60):
+    with core.fetchezSession() as session:
+        catalog = mod.make_fetch(
+            wadnr.WA_DNR_PROJECT_URL, headers=mod.headers, session=session
+        )
+        with catalog.fetch_req(tries=1, timeout=30, read_timeout=60):
             pass
         assert any(
             cookie.name == "dlgate" and not cookie.is_expired()
-            for cookie in fetch.session.cookies
+            for cookie in session.cookies
         ), "WA DNR portal did not issue a valid download cookie."
 
-        fetch.url = mod.results[0]["url"]
-        with fetch.fetch_req(tries=1, timeout=30, read_timeout=120) as response:
+        download = mod.make_fetch(
+            mod.results[0]["url"], headers=mod.headers, session=session
+        )
+        with download.fetch_req(tries=1, timeout=30, read_timeout=120) as response:
             assert response.status_code == 200
             disposition = response.headers.get("Content-Disposition", "").lower()
             content_type = response.headers.get("Content-Type", "").lower()

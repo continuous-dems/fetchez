@@ -213,8 +213,7 @@ class ArcGISFeatures(FetchModule):
                         f"Invalid ArcGIS cache entry: {path}. Rerun with --overwrite."
                     )
             else:
-                client = self.make_fetch(self.url)
-                with client.session:
+                with self.make_fetch(self.url) as client:
                     features, field = self._collect(client, retries)
                 meta = _receipt(features, field, self.request)
                 data = {

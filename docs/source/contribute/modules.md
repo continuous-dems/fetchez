@@ -154,6 +154,53 @@ Fetchez aims to keep its core footprint small. If your new module or plugin requ
 	```
 
 
+## Sharing an HTTP Session
+
+Each `core.Fetch` creates its own HTTP session, which is enough for independent requests. If a provider needs several requests in one session, for example to set a cookie before a download, open the session in `fetch_entry()` and pass it to each request:
+
+```python
+from fetchez import core
+from fetchez.modules import FetchModule
+
+
+class MyPortal(FetchModule):
+    name = "myportal"
+
+    def fetch_entry(
+        self, entry, check_size=True, retries=core.DEFAULT_TRIES, verbose=True
+    ):
+        try:
+            with core.fetchezSession() as session:
+                # The portal sets its cookie on this page.
+                portal = self.make_fetch("https://portal.example/project", session=session)
+                with portal.fetch_req(tries=retries):
+                    pass
+
+                download = self.make_fetch(entry["url"], session=session)
+                entry["status"] = download.fetch_file(
+                    entry["dst_fn"],
+                    overwrite=self.overwrite,
+                    check_size=check_size,
+                    tries=retries,
+                    verbose=verbose,
+                )
+        except core.FetchCancelled:
+            raise
+        except Exception:
+            entry["status"] = -1
+            raise
+        return entry["status"]
+```
+
+* **Ownership:** you close the session you open. `Fetch` only closes a session it created, through `with core.Fetch(url) as fetch:` or `fetch.close()`.
+* **Headers:** headers passed to `Fetch` win over the session's. Without them, the Fetchez defaults, such as the user agent, fill in only what the session does not set.
+* **Authentication:** `Fetch(auth=...)` wins over an `Authorization` header passed to `Fetch`, which wins over `session.auth`. For a login that redirects to another host, also give the credentials to the session, with `core.fetchezSession(rauth=auth)`: only these follow the redirect.
+* **Threads:** entries can be fetched at the same time, and a session is not guaranteed to be thread-safe. Open one in each `fetch_entry()` call instead of sharing one across the module.
+* **Discovery cache:** `run()` is skipped when its results are cached, so do not rely on a session from `run()`. Never put cookies, tokens or a session into an entry or a constructor argument: entries are saved to disk, and arguments are part of the module's identity.
+* **Random access:** `core.HttpFile(url, session=session)` reads parts of a remote file on the same session.
+
+The `wadnr` module is a complete example.
+
 ## Module Tests
 
 Module tests should use mocked or synthetic responses wherever possible to ensure the standard test suite remains fast, reproducible, and independent of external services.

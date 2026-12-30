@@ -206,21 +206,36 @@ def fetches_callback(r: List[Any]):
     pass
 
 
-def _explicit_accept_encoding(headers, session_headers) -> bool:
-    """Whether the caller chose an Accept-Encoding for a file download.
+def _has_header(headers, name) -> bool:
+    return any(key.lower() == name.lower() for key in headers)
 
-    Per-request headers win over session headers. A session value counts only
-    if it differs from the default that Requests puts on every session.
+
+def _session_sets_header(session_headers, name) -> bool:
+    """Whether the caller set a header on a session.
+
+    A value counts only if it differs from the default that Requests puts on
+    every session.
     """
 
-    if any(name.lower() == "accept-encoding" for name in headers):
-        return True
-
-    default = requests.utils.default_headers()["Accept-Encoding"]
+    default = requests.utils.default_headers().get(name)
     return any(
-        name.lower() == "accept-encoding" and value not in (None, default)
-        for name, value in session_headers.items()
+        key.lower() == name.lower() and value not in (None, default)
+        for key, value in session_headers.items()
     )
+
+
+def _explicit_accept_encoding(headers, session_headers) -> bool:
+    """Whether the caller chose an Accept-Encoding for a file download."""
+
+    return _has_header(headers, "Accept-Encoding") or _session_sets_header(
+        session_headers, "Accept-Encoding"
+    )
+
+
+def _keep_authorization(request):
+    """Request auth that leaves the Authorization header as it is."""
+
+    return request
 
 
 def validate_content_range(response, expected_start):
@@ -1277,6 +1292,12 @@ class HttpFile(io.IOBase):
 
 
 class fetchezSession(requests.Session):
+    """A session that keeps its credentials when a redirect changes the host.
+
+    ``rauth`` and an ``Authorization`` value in ``rheaders`` are only applied to
+    redirected requests. The first request gets its credentials from ``Fetch``.
+    """
+
     def __init__(self, rauth=None, rheaders=None, **kwargs):
         self.rauth = rauth
         self.rheaders = rheaders or {}
@@ -1294,28 +1315,80 @@ class fetchezSession(requests.Session):
 
 
 class Fetch:
-    """Fetch ftp/http data files with an instance-owned copy of the headers."""
+    """Fetch ftp/http data files with an instance-owned copy of the headers.
+
+    By default each ``Fetch`` creates its own :class:`fetchezSession`. Pass
+    ``session`` to share cookies, credentials and connections between requests::
+
+        with fetchezSession() as session:
+            with Fetch(catalog_url, session=session).fetch_req() as response:
+                projects = response.json()
+
+            Fetch(download_url, session=session).fetch_file(dst_fn)
+
+    **Ownership:** a supplied session belongs to the caller. ``Fetch`` never
+    closes it, nor changes its headers or auth. :meth:`close`, or leaving a
+    ``with Fetch(...)`` block, closes only a session that ``Fetch`` created.
+
+    **Precedence with a supplied session:**
+
+    - ``headers`` win over the session's headers. Without ``headers``, the
+      Fetchez defaults fill in only what the session does not set.
+    - ``auth`` wins over an ``Authorization`` header, which wins over
+      ``session.auth``.
+    - ``verify`` wins over ``session.verify`` when it is given.
+    - The session decides which credentials follow a redirect to another host.
+      ``requests.Session`` drops them; ``fetchezSession`` applies its own.
+
+    **Threads:** Requests does not guarantee that a session is thread-safe. Use
+    one session per acquisition or per thread, not one for concurrent fetches.
+    """
 
     def __init__(
         self,
         url: str,
         callback=fetches_callback,
         headers: Optional[Dict] = None,
-        verify: bool = True,
+        verify: Optional[bool] = None,
         allow_redirects: bool = True,
         auth: Optional[Any] = None,
         cancel_event=None,
+        session: Optional[requests.Session] = None,
     ):
         self.url = url
         self.callback = callback
-        self.headers = dict(R_HEADERS if headers is None else headers)
-        self.verify = verify
+        if headers is None:
+            headers = {
+                name: value
+                for name, value in R_HEADERS.items()
+                if session is None or not _session_sets_header(session.headers, name)
+            }
+        self.headers = dict(headers)
+        self._owns_session = session is None
+        # None leaves the choice to a supplied session.
+        self.verify = True if verify is None and self._owns_session else verify
         self.allow_redirects = allow_redirects
         self.auth = auth
         self.cancel_event = cancel_event
         self.silent = logger.getEffectiveLevel() > logging.INFO
 
-        self.session = fetchezSession(rauth=self.auth, rheaders=self.headers)
+        self.session = (
+            fetchezSession(rauth=self.auth, rheaders=self.headers)
+            if session is None
+            else session
+        )
+
+    def close(self):
+        """Close the HTTP session, unless the caller supplied it."""
+
+        if self._owns_session:
+            self.session.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def _execute_request(
         self,
@@ -1329,6 +1402,15 @@ class Fetch:
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise FetchCancelled("Fetch cancelled")
 
+        auth = self.auth
+        if (
+            auth is None
+            and _has_header(self.headers, "Authorization")
+            and not self._owns_session
+        ):
+            # Requests would replace the header with session.auth.
+            auth = _keep_authorization
+
         try:
             response = self.session.request(
                 method=method,
@@ -1336,7 +1418,7 @@ class Fetch:
                 timeout=timeout_tuple,
                 verify=self.verify,
                 allow_redirects=self.allow_redirects,
-                auth=self.auth,
+                auth=auth,
                 stream=stream,
                 **kwargs,
             )

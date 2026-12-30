@@ -92,8 +92,7 @@ class WADNR(FetchModule):
     def run(self):
         """Populate results from the public project catalog."""
         self.results = []
-        fetch = self.make_fetch(WA_DNR_PROJECT_URL, headers=self.headers)
-        with fetch.session:
+        with self.make_fetch(WA_DNR_PROJECT_URL, headers=self.headers) as fetch:
             with fetch.fetch_req() as response:
                 try:
                     projects = response.json()
@@ -220,23 +219,26 @@ class WADNR(FetchModule):
                 return 0
 
             # One session per acquisition; no dependency on run() having run.
-            fetch = self.make_fetch(WA_DNR_PROJECT_URL, headers=self.headers)
-            with fetch.session:
-                with fetch.fetch_req(tries=retries):
+            with core.fetchezSession() as session:
+                catalog = self.make_fetch(
+                    WA_DNR_PROJECT_URL, headers=self.headers, session=session
+                )
+                with catalog.fetch_req(tries=retries):
                     # The cookie is processed from response headers. Do not
                     # download/parse the full catalog again just to get it.
                     pass
 
                 if not any(
-                    c.name == "dlgate" and not c.is_expired()
-                    for c in fetch.session.cookies
+                    c.name == "dlgate" and not c.is_expired() for c in session.cookies
                 ):
                     raise core.FetchError(
                         "WA DNR portal did not issue a valid download cookie"
                     )
 
-                fetch.url = entry["url"]
-                status = fetch.fetch_file(
+                download = self.make_fetch(
+                    entry["url"], headers=self.headers, session=session
+                )
+                status = download.fetch_file(
                     dst,
                     overwrite=self.overwrite,
                     check_size=check_size,
