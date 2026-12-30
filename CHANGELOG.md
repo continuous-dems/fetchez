@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `integration` marker and `--strict-markers` to pytest config.
+- Add integration tests
 - Add an optional `session` argument to `Fetch`, so that several requests share cookies, credentials and connections. `Fetch` never closes a supplied session.
 - `Fetch` is a context manager that closes the session it created.
 
 ### Changed
 
+- Improve `tests/conftest.py` marker selection
 - **WA DNR (`wadnr`):** Send the catalog and download requests on one shared session.
 
 ## [0.14.5 - 12-30-26]

@@ -180,9 +180,16 @@ select = [
 # Keep documentation examples under manual control.
 exclude = ["*.md"]
 
+# run marker with '-m <marker-name>'
 [tool.pytest.ini_options]
+addopts = "--strict-markers"
+
 markers = [
-    "health: marks tests that require live network access to external APIs (run with '-m health')"
+    "integration: tests exercising multiple framework components",
+    "health: live tests against external data providers",
+    "compatibility: tests of public contracts and downstream applications",
+    "credentials: tests requiring configured external credentials",
+    "slow: tests requiring significant time or resources",
 ]
 filterwarnings = [
     # Pydantic is an optional transitive dependency. Avoid importing

@@ -1,20 +1,34 @@
 import logging
 import pytest
+import re
+
+OPT_IN_MARKERS = ("health", "integration")
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip live service health checks unless explicitly selected."""
+    """Skip extended tests unless explicitly selected with -m."""
 
-    if config.getoption("markexpr", "").strip() == "health":
-        return
+    markexpr = config.getoption("markexpr", "") or ""
 
-    skip_health = pytest.mark.skip(
-        reason="Live service check; run with: pytest -m health"
-    )
+    tokens = re.findall(r"\w+|[()]", markexpr)
 
-    for item in items:
-        if item.get_closest_marker("health") is not None:
-            item.add_marker(skip_health)
+    selected = {
+        token
+        for index, token in enumerate(tokens)
+        if token in OPT_IN_MARKERS and (index == 0 or tokens[index - 1] != "not")
+    }
+
+    for marker in OPT_IN_MARKERS:
+        if marker in selected:
+            continue
+
+        skip_marker = pytest.mark.skip(
+            reason=f"Opt-in test; run with: pytest -m {marker}"
+        )
+
+        for item in items:
+            if item.get_closest_marker(marker) is not None:
+                item.add_marker(skip_marker)
 
 
 @pytest.fixture(autouse=True)
