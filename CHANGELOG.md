@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add `fallback` and `required` options to `focus-sink` for conditional artifact selection and runtime artifact requirements.
+- Expand the pipeline focus and entry stash documentation with artifact fallback and failure-handling examples.
+- Add an Artifacts user guide covering execution-scoped artifact registration, persistent artifact bundles, cache lifecycle, receipts, integrity verification, and domain validation.
+
 ### Fixed
 
 - `Fetch.fetch_file` now requests `Accept-Encoding: identity` unless the caller sets that header on the `Fetch` or its session. Encoded responses are size-checked by the bytes received and are never resumed; truncated gzip responses are rejected.
