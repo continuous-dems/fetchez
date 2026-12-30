@@ -21,7 +21,7 @@
 
 **Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data.
 
-With Fetchez, compose reusable geospatial data workflows from a common foundation. Access data from established scientific repositories. Configure remote data sources or work with existing local files. Connect the sources to processing components and existing pipelines. Save workflows as recipes to share with friends and colleagues. Compose simple fetches or complex workflows using the same buildings blocks from the **command line**, **Python**, or **YAML**.
+Fetchez provides a common foundation to compose, configure, access, process and connect geospatial data into reusable declarative workflows using common building blocks from the **command line**, **Python**, or **YAML**.
 
 Fetchez is part of the [Continuous DEMs Project](https://continuous-dems.readthedocs.io/), an ecosystem of tools for modern, continuous digital elevation model generation. Originally developed for the [CUDEM](https://github.com/ciresdem/cudem) project, Fetchez now serves as a general-purpose geospatial ETL and workflow foundation for projects including [Globato](https://github.com/continuous-dems/globato) and [Transformez](https://github.com/continuous-dems/transformez).
 
@@ -111,9 +111,9 @@ Fetchez prioritizes **configuration over code**. You can make new datasets acces
 
 | Generic Module        | Best For                                                                                            |
 |-----------------------|-----------------------------------------------------------------------------------------------------|
-| **`local_fs`**        | Local files, file lists, and directories                                                            |
+| **`local_fs`**        | Local files, file lists and directories                                                            |
 | **`http_index`**      | HTTP directory listings and web pages with downloadable assets, with optional FRED spatial indexing |
-| **`rest_api`**        | REST/JSON APIs, search responses, pagination, and discovered asset URLs                             |
+| **`rest_api`**        | REST/JSON APIs, search responses, pagination and discovered asset URLs                             |
 | **`stac`**            | Spatial and temporal asset catalogs (imagery, elevation, lidar, cloud datasets)                     |
 | **`thredds`**         | Scientific THREDDS catalogs and services (HTTPServer, NCSS, WCS, OPeNDAP)                           |
 | **`remote_subset`**   | Spatial subsets of compatible remote scientific datasets and rasters                                |
@@ -145,7 +145,7 @@ fetchez build \
   --limit 100
 ```
 
-These are generic interfaces—not every service follows the same conventions. Some sources require authentication or provider-specific settings; OPeNDAP endpoints need compatible readers rather than conventional downloads.
+These are generic interfaces, not every service follows the same conventions. Some sources require authentication or provider-specific settings.
 
 **Choosing the right approach:**
 
@@ -161,8 +161,8 @@ Fetchez composes workflows from several component types. Understanding these hel
 |-------------|------------------------------------------------------------------------------------|
 | **Sources** | Discover and retrieve data from catalogs, APIs, filesystems, or web indices        |
 | **Hooks**   | Process entries as they pass through the pipeline (transform, filter, audit, etc.) |
-| **Recipes** | YAML files that compose sources, hooks, and options into repeatable workflows      |
-| **Bundles** | Pre-packaged collections of sources, hooks, and configurations for sharing         |
+| **Recipes** | YAML files that compose sources, hooks and options into repeatable workflows      |
+| **Bundles** | Pre-packaged collections of sources, hooks and configurations for sharing         |
 | **Readers** | Connect acquired data with downstream processing applications                      |
 
 In `fetchez build`, components are composed left to right: hooks before the first source apply globally, while hooks after a source apply only to that source.
@@ -188,7 +188,7 @@ files = fetchez.get(
 )
 ```
 
-For custom applications, the module, reader, hook, and recipe interfaces provide more direct control. Python and YAML workflows build on the same extensible component system.
+For custom applications, the module, reader, hook and recipe interfaces provide more direct control. Python and YAML workflows build on the same extensible component system.
 
 ## Documentation & Community
 
@@ -199,15 +199,15 @@ Would you like to know more? Check out the [Official Documentation](https://fetc
 * **Composable Recipes** Build reusable YAML-based recipes performing simple fetches or complex workflows.
 * **Extensibility** Build custom Fetchez components as external applications or localized plugins.
 
-Questions, ideas, and new source configurations are welcome in the [community chat](https://cudem.zulip.org/) or through [GitHub issues and pull requests](https://github.com/continuous-dems/fetchez).
+Questions, ideas and new source configurations are welcome in the [community chat](https://cudem.zulip.org/) or through [GitHub issues and pull requests](https://github.com/continuous-dems/fetchez).
 
 ### Used By
 
-- **[Globato](https://github.com/continuous-dems/globato)** builds reproducible coastal and topobathymetric DEMs using Fetchez discovery and workflows, elevation-specific readers and hooks, MultiStack accumulation, and multi-resolution interpolation
+- **[Globato](https://github.com/continuous-dems/globato)** builds reproducible coastal and topobathymetric DEMs using Fetchez discovery and workflows, elevation-specific readers and hooks, MultiStack accumulation and multi-resolution interpolation
 - **[Transformez](https://github.com/continuous-dems/transformez)** integrates Fetchez data acquisition into spatial and vertical-reference transformation workflows
 - **[IVERT](https://github.com/continuous-dems/ivert)** provides an independent elevation-validation workflow using ICESat-2 data
 
-Fetchez grew from the CUDEM fetching engine, but its modules, hooks, recipes, and interfaces are designed for broader geospatial engineering applications.
+Fetchez grew from the CUDEM fetching engine, but its modules, hooks, recipes and interfaces are designed for broader geospatial engineering applications.
 
 ## License
 
