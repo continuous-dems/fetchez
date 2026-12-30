@@ -1,8 +1,8 @@
 """Digital Coast tile footprints must keep the tile index's own CRS."""
 
 import numpy as np
-from pyogrio import write_dataframe
-import geopandas as gpd
+from pyogrio.raw import write
+from shapely import to_wkb
 from shapely.geometry import box
 
 from fetchez.modules.dav import DAV
@@ -11,13 +11,22 @@ from fetchez.spatial import Region, entry_geometry
 
 def test_projected_tile_index_footprints_are_reprojected(tmp_path):
     # One lidar tile near Tacoma, stored in UTM zone 10N metres (EPSG:26910)
-    tile = gpd.GeoDataFrame(
-        {"name": ["tile_1.laz"], "url": ["https://example.com/data/"]},
-        geometry=[box(540000, 5230000, 541000, 5231000)],
-        crs="EPSG:26910",
-    )
+    # (written with pyogrio only, since geopandas isn't a test dependency)
     shp = tmp_path / "index.shp"
-    write_dataframe(tile, shp)
+    write(
+        str(shp),
+        geometry=np.array(
+            [to_wkb(box(540000, 5230000, 541000, 5231000))], dtype=object
+        ),
+        field_data=[
+            np.array(["tile_1.laz"], dtype=object),
+            np.array(["https://example.com/data/"], dtype=object),
+        ],
+        fields=["name", "url"],
+        geometry_type="Polygon",
+        crs="EPSG:26910",
+        driver="ESRI Shapefile",
+    )
 
     mod = DAV(
         src_region=Region(-123.0, -122.0, 47.0, 47.5),
