@@ -19,11 +19,9 @@
 
 ---
 
-**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data; providing a common foundation for building, reproducing and sharing geospatial data workflows.
+**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data.
 
-Access data from established scientific repositories, configure your own remote data sources, or work with existing local files. Combine data sources and processing components into reusable workflows using the command line, Python or declarative YAML.
-
-Use the same building blocks from the **command line**, **Python**, or **YAML**. Combine data sources with processing hooks, save workflows as recipes and share reusable configurations with friends and neighbors.
+With Fetchez, compose reusable geospatial data workflows from a common foundation by accessing data from established scientific repositories, configuring remote data sources or working with existing local files and connecting them to processing components and existing pipelines and saving reusable workflows as recipes to share with friends and colleagues; all using the sme buildings blocks from the **command line**, **Python**, or **YAML**.
 
 Originally developed for the [CUDEM](https://github.com/ciresdem/cudem) project, Fetchez now serves as a general-purpose geospatial ETL and workflow foundation for projects including [Globato](https://github.com/continuous-dems/globato) and [Transformez](https://github.com/continuous-dems/transformez).
 
