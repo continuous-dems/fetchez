@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add new options to focus_sink: `fallback` and `required`. This allows the focus sink to raise when an artifact is not found and to fallback to a different artifact if the target is not found.
+
 ## [0.14.4 - 12-28-26]
 
 ### Added
