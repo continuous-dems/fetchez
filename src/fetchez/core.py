@@ -74,14 +74,12 @@ def _stream_gzip_response(
     chunk_size=8192,
     check_cancelled=None,
     progress=None,
-    raw_output=None,
 ):
     """Stream a gzip-encoded HTTP response into a decoded output file.
 
     Decodes here, not in urllib3, because urllib3 accepts a truncated gzip
     stream when the response has no Content-Length. Supports concatenated gzip
-    members and returns the number of encoded bytes received. ``raw_output``
-    also receives the bytes as sent.
+    members and returns the number of encoded bytes received.
     """
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
     encoded_size = 0
@@ -97,8 +95,6 @@ def _stream_gzip_response(
             encoded_size += len(chunk)
             if progress is not None:
                 progress(len(chunk))
-            if raw_output is not None:
-                raw_output.write(chunk)
             pending = chunk
 
             while pending:
@@ -1395,9 +1391,7 @@ class Fetch:
 
             except RetryRangeReset as exc:
                 if range_resets >= 1:
-                    raise FetchError(
-                        f"Repeated HTTP 416 while recovering Range for {self.url}"
-                    ) from exc
+                    raise FetchError(f"Repeated Range reset for {self.url}") from exc
 
                 range_resets += 1
                 attempt -= 1
@@ -1593,7 +1587,6 @@ class Fetch:
         part_fn = Path(f"{dst_fn}.part")
         lock_fn = Path(f"{dst_fn}.lock")
         decoded_fn = Path(f"{part_fn}.decoded")
-        raw_fn = Path(f"{part_fn}.encoded")
 
         if not overwrite and dst_fn.exists():
             if not check_size or dst_fn.stat().st_size > 0:
@@ -1699,11 +1692,6 @@ class Fetch:
 
                 try:
                     received = 0
-                    # A server may label a real .gz file as gzip encoded, so
-                    # keep the bytes as sent too.
-                    keep_raw = codings in (["gzip"], ["x-gzip"]) and (
-                        dst_fn.suffix.lower() in (".gz", ".tgz")
-                    )
 
                     with open(output_fn, mode) as output:
                         with tqdm(
@@ -1717,18 +1705,12 @@ class Fetch:
                             leave=False,
                         ) as pbar:
                             if codings in (["gzip"], ["x-gzip"]):
-                                raw_output = open(raw_fn, "wb") if keep_raw else None
-                                try:
-                                    received = _stream_gzip_response(
-                                        response,
-                                        output,
-                                        check_cancelled=self._check_cancelled,
-                                        progress=pbar.update,
-                                        raw_output=raw_output,
-                                    )
-                                finally:
-                                    if raw_output is not None:
-                                        raw_output.close()
+                                received = _stream_gzip_response(
+                                    response,
+                                    output,
+                                    check_cancelled=self._check_cancelled,
+                                    progress=pbar.update,
+                                )
                             else:
                                 for chunk in response.iter_content(chunk_size=8192):
                                     self._check_cancelled()
@@ -1762,12 +1744,6 @@ class Fetch:
 
                     self._check_cancelled()
 
-                    if keep_raw:
-                        # Not gzip inside: the response body was the file itself.
-                        with open(decoded_fn, "rb") as decoded:
-                            if decoded.read(2) != b"\x1f\x8b":
-                                output_fn = raw_fn
-
                     os.replace(output_fn, dst_fn)
                     return 0
 
@@ -1776,7 +1752,6 @@ class Fetch:
 
                 finally:
                     decoded_fn.unlink(missing_ok=True)
-                    raw_fn.unlink(missing_ok=True)
 
         try:
             with lock:

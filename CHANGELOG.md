@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Fetch.fetch_file` now requests `Accept-Encoding: identity` unless the caller sets that header on the `Fetch` or its session. Encoded responses are size-checked by the bytes received and are never resumed; truncated gzip responses are rejected.
+
 ## [0.14.4 - 12-28-26]
 
 ### Added

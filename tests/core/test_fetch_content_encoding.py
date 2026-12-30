@@ -263,14 +263,6 @@ def test_other_codings_still_work(fixed, tmp_path, coding, body, length):
     assert [p.name for p in tmp_path.glob("out.*") if p.suffix != ".lock"] == []
 
 
-@pytest.mark.parametrize("name", ["a.gz", "a.tgz"])
-@pytest.mark.parametrize("length", [True, False])
-def test_mislabelled_gz_file_is_saved_as_sent(fixed, tmp_path, name, length):
-    fixed.coding, fixed.body, fixed.length = "gzip", GZ_FILE, length
-    assert _fetch(fixed, "/x", tmp_path / name) == 0
-    assert (tmp_path / name).read_bytes() == GZ_FILE
-
-
 def test_gzip_encoded_gz_file_is_decoded_once(fixed, tmp_path):
     fixed.coding, fixed.body = "gzip", gzip.compress(GZ_FILE, mtime=0)
     assert _fetch(fixed, "/x", tmp_path / "a.gz") == 0
@@ -357,7 +349,6 @@ def test_accept_encoding_precedence(
 
 @pytest.mark.parametrize("path", ["/data.xyz.gz", "/data.xyz.gz?forcegzip"])
 def test_temp_files_from_a_killed_run_are_ignored(server, tmp_path, path):
-    (tmp_path / "a.gz.part.encoded").write_bytes(b"stale")
     (tmp_path / "a.gz.part.decoded").write_bytes(b"stale")
     assert _fetch(server, path, tmp_path / "a.gz") == 0
     assert (tmp_path / "a.gz").read_bytes() == GZ_FILE
