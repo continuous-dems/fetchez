@@ -6,7 +6,7 @@
 
 <h1 align="center">Fetchez</h1>
 
-<p align="center"><strong>Fetch. Cache. Deliver.</strong></p>
+<p align="center"><strong>Compose. Fetch. Deliver.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a>
@@ -19,23 +19,15 @@
 
 ---
 
-**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching, and processing geospatial data. Connect to public data providers, work with local files, or configure sources Fetchez has never seen before.
+**Fetchez** is an open-source, extensible Python framework for discovering, retrieving, caching and processing geospatial data.
+
+Access data from established scientific repositories, configure your own remote data sources, or work with existing local files. Combine data sources and processing components into reusable workflows using the command line, Python, or declarative YAML.
+
+Fetchez provides a common foundation for building, reproducing and sharing geospatial data workflows.
 
 Use the same building blocks from the **command line**, **Python**, or **YAML**. Combine data sources with processing hooks, save workflows as recipes, and share reusable configurations with colleagues. Fetchez handles the data plumbing so you can focus on what to do with the data.
 
 Originally developed for the [CUDEM](https://github.com/ciresdem/cudem) project, Fetchez now serves as a general-purpose geospatial ETL and workflow foundation for projects including [Globato](https://github.com/continuous-dems/globato) and [Transformez](https://github.com/continuous-dems/transformez).
-
-## Table of Contents
-
-- [Install](#install)
-- [Quick Start](#quick-start)
-- [Core Concepts](#core-concepts)
-- [Bring Your Own Data Source](#bring-your-own-data-source)
-- [Python API](#python-api)
-- [Extensibility](#extensibility)
-- [Built on Fetchez](#built-on-fetchez)
-- [Documentation & Community](#documentation--community)
-- [License](#license)
 
 ---
 
@@ -53,13 +45,101 @@ With optional provider and processing dependencies:
 pip install 'fetchez[full]'
 ```
 
-Some workflows require external command-line tools such as GDAL, which must be installed separately.
+> Some workflows require external command-line tools such as GDAL, which must be installed separately.
+
+For users who prefer conda or need better dependency resolution for scientific packages:
+
+```bash
+conda install -c conda-forge fetchez
+```
+
+> Conda is especially useful if you plan to work with GDAL, PROJ or other geospatial libraries that are commonly used with Fetchez modules.
 
 ## Quick Start
 
-Here's a complete example: discover elevation data around San Diego, download it, compress the rasters, and save the workflow for later reuse.
+Some examples to get started with:
 
-### Step 1: Discover data
+### Fetch data from a single module.
+
+Fetch all NOS Hydrographic data published on or after 2020 available in the region:
+
+```python
+import fetchez
+
+files = fetchez.get(
+    "nos_hydro",
+    region=[-120, -118, 33, 34],
+    min_year=2020,
+)
+```
+
+### Fetch only what you need.
+
+Fetch a subset of the DTU25 raster, using the `dtu-subset` source bundle in the Fiji region:
+
+```python
+files = fetchez.get(
+    bundle="dtu-subset",
+    region=[177, 178, -18, -17],
+)
+```
+
+### Compose a processing workflow:
+
+Use the `fetchez build` CLI command to fetch all NOS Chart data, extract the fetched archives and focus only on the `.000` files:
+
+```bash
+fetchez build \
+  -R -120/-118/33/34 \
+  charts \
+  extract \
+  filename_filter --match .000
+```
+
+### Save and reuse a workflows
+
+The same command as above, but export the recipe to a `YAML` file, then use `fetchez run` to run the declarative workflow:
+
+```bash
+fetchez build \
+  -R -120/-118/33/34 \
+  --export charts.yaml \
+  charts \
+  extract \
+  filename_filter --match .000
+
+fetchez run charts.yaml
+```
+
+## Bring Your Own Data Source
+
+Fetchez prioritizes **configuration over code**. You can make new datasets accessible through YAML configuration rather than writing Python modules for every provider.
+
+| Generic Module        | Best For                                                                                            |
+|-----------------------|-----------------------------------------------------------------------------------------------------|
+| **`local_fs`**        | Local files, file lists, and directories                                                            |
+| **`http_index`**      | HTTP directory listings and web pages with downloadable assets, with optional FRED spatial indexing |
+| **`rest_api`**        | REST/JSON APIs, search responses, pagination, and discovered asset URLs                             |
+| **`stac`**            | Spatial and temporal asset catalogs (imagery, elevation, lidar, cloud datasets)                     |
+| **`thredds`**         | Scientific THREDDS catalogs and services (HTTPServer, NCSS, WCS, OPeNDAP)                           |
+| **`remote_subset`**   | Spatial subsets of compatible remote scientific datasets and rasters                                |
+| **`arcgis_features`** | ArcGIS feature services                                                                             |
+
+For example, accessing files from a ScienceBase record can be as simple as configuring `rest_api`:
+
+```yaml
+module: rest_api
+args:
+  url: https://www.sciencebase.gov/catalog/item/5a710077e4b0a9a2e9dafd52
+  mode: discover
+  parameters:
+    format: json
+  results_path: files
+  url_field: url
+  filename_field: name
+```
+
+As another example, use the `stac` module to query the Earth Search STAC catalog for Copernicus DEM assets. In this cli example, the `list-only` flag lets you inspect matching entries without downloading them. No Copernicus-specific Python module is needed as the generic `stac` handler works with any STAC catalog.
 
 ```bash
 fetchez build \
@@ -71,76 +151,15 @@ fetchez build \
   --limit 100
 ```
 
-This queries the Earth Search STAC catalog for Copernicus DEM assets. The `list-only` flag lets you inspect matching entries without downloading them. No Copernicus-specific Python module is needed—the generic `stac` handler works with any STAC catalog.
+These are generic interfaces—not every service follows the same conventions. Some sources require authentication or provider-specific settings; OPeNDAP endpoints need compatible readers rather than conventional downloads.
 
-### Step 2: Fetch the data
+**Choosing the right approach:**
 
-Remove `list-only` to download the selected assets:
+- Use a **built-in provider module** when it already captures provider-specific behavior
+- Use a **generic module** to configure a new service via YAML
+- Write a **custom module or hook** when the source needs specialized discovery or processing logic
 
-```bash
-fetchez build \
-  -R 'loc:san diego, ca' \
-  stac \
-  --url https://earth-search.aws.element84.com/v1 \
-  --collections cop-dem-glo-30 \
-  --assets data \
-  --limit 100
-```
-
-Fetchez handles discovery, acquisition, caching, and entry processing in a unified workflow.
-
-### Step 3: Process with hooks
-
-Fetching is only the beginning. **Hooks** let you inspect, filter, transform, or process entries as they move through the pipeline. For example, this built-in `exec` hook runs GDAL on each downloaded raster:
-
-```yaml
-hook: exec
-args:
-  cmd:
-    - gdal_translate
-    - -of
-    - GTiff
-    - -co
-    - COMPRESS=LZW
-    - "{file}"
-    - "{output}"
-  output:
-    suffix: _compressed
-    extension: .tif
-    update_entry: true
-```
-
-The `{file}` variable refers to the acquired input; `{output}` is the staged destination for the new artifact. After a successful command, Fetchez publishes the output and passes it to subsequent hooks.
-
-> **Note:** GDAL must be installed separately for this example.
-
-### Step 4: Save and replay the workflow
-
-Export your configured pipeline as a YAML recipe:
-
-```bash
-fetchez build \
-  -R 'loc:san diego, ca' \
-  --export san_diego_dem.yaml \
-  stac \
-  --url https://earth-search.aws.element84.com/v1 \
-  --collections cop-dem-glo-30 \
-  --assets data \
-  --limit 100 \
-  exec \
-  --cmd "gdal_translate {file} {output}" \
-  --suffix "_trans"
-```
-
-Then run the recipe later:
-
-```bash
-fetchez run san_diego_dem.yaml
-```
-
-The exported recipe retains `list-only` for safe exploration. Remove that discovery-only step when you want the recipe to actually fetch data.
-
-## Core Concepts
+## Composable Workflows
 
 Fetchez composes workflows from several component types. Understanding these helps you build effective configurations:
 
@@ -162,42 +181,6 @@ fetchez modules bundles list  # Pre-configured bundles
 fetchez hooks list            # Available hooks
 fetchez hooks presets list    # Hook presets
 ```
-
-## Bring Your Own Data Source
-
-Fetchez prioritizes **configuration over code**. You can make new datasets accessible through YAML configuration rather than writing Python modules for every provider.
-
-| Generic Module   | Best For                                                                                            |
-|------------------|-----------------------------------------------------------------------------------------------------|
-| **`local_fs`**   | Local files, file lists, and directories                                                            |
-| **`http_index`** | HTTP directory listings and web pages with downloadable assets, with optional FRED spatial indexing |
-| **`rest_api`**   | REST/JSON APIs, search responses, pagination, and discovered asset URLs                             |
-| **`stac`**       | Spatial and temporal asset catalogs (imagery, elevation, lidar, cloud datasets)                     |
-| **`thredds`**    | Scientific THREDDS catalogs and services (HTTPServer, NCSS, WCS, OPeNDAP)                           |
-
-For example, accessing files from a ScienceBase record can be as simple as configuring `rest_api`:
-
-```yaml
-module: rest_api
-args:
-  url: https://www.sciencebase.gov/catalog/item/5a710077e4b0a9a2e9dafd52
-  mode: discover
-  parameters:
-    format: json
-  results_path: files
-  url_field: url
-  filename_field: name
-```
-
-These are generic interfaces—not every service follows the same conventions. Some sources require authentication or provider-specific settings; OPeNDAP endpoints need compatible readers rather than conventional downloads.
-
-**Choosing the right approach:**
-
-- Use a **built-in provider module** when it already captures provider-specific behavior
-- Use a **generic module** to configure a new service via YAML
-- Write a **custom module or hook** when the source needs specialized discovery or processing logic
-
-## Python API
 
 Fetchez works equally well from Python, alongside the CLI and declarative workflows. For example, this convenience API retrieves NOAA Electronic Nautical Chart files and applies hooks:
 
