@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add new options to focus_sink: `fallback` and `required`. This allows the focus sink to raise when an artifact is not found and to fallback to a different artifact if the target is not found.
+- Add `fallback` and `required` options to `focus-sink` for conditional artifact selection and runtime artifact requirements.
+- Expand the pipeline focus and entry stash documentation with artifact fallback and failure-handling examples.
+- Add an Artifacts user guide covering execution-scoped artifact registration, persistent artifact bundles, cache lifecycle, receipts, integrity verification, and domain validation.
 
 ## [0.14.4 - 12-28-26]
 
