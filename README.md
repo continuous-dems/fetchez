@@ -23,11 +23,11 @@
 
 With Fetchez, compose reusable geospatial data workflows from a common foundation. Access data from established scientific repositories. Configure remote data sources or work with existing local files. Connect the sources to processing components and existing pipelines. Save workflows as recipes to share with friends and colleagues. Compose simple fetches or complex workflows using the same buildings blocks from the **command line**, **Python**, or **YAML**.
 
-Originally developed for the [CUDEM](https://github.com/ciresdem/cudem) project, Fetchez now serves as a general-purpose geospatial ETL and workflow foundation for projects including [Globato](https://github.com/continuous-dems/globato) and [Transformez](https://github.com/continuous-dems/transformez).
+Fetchez is part of the [Continuous DEMs Project](https://continuous-dems.readthedocs.io/), an ecosystem of tools for modern, continuous digital elevation model generation. Originally developed for the [CUDEM](https://github.com/ciresdem/cudem) project, Fetchez now serves as a general-purpose geospatial ETL and workflow foundation for projects including [Globato](https://github.com/continuous-dems/globato) and [Transformez](https://github.com/continuous-dems/transformez).
 
 ---
 
-## Install
+## Installation
 
 Basic installation:
 
@@ -41,17 +41,15 @@ With optional provider and processing dependencies:
 pip install 'fetchez[full]'
 ```
 
-> Some workflows require external command-line tools such as GDAL, which must be installed separately.
-
 For users who prefer conda or need better dependency resolution for scientific packages:
 
 ```bash
 conda install -c conda-forge fetchez
 ```
 
-> Conda is especially useful if you plan to work with GDAL, PROJ or other geospatial libraries that are commonly used with Fetchez modules.
+> ⚠️ Conda is especially useful if you plan to work with GDAL, PROJ or other geospatial libraries that are commonly used with Fetchez modules.
 
-## Quick Start
+## Quickstart
 
 Some examples to get started with:
 
@@ -204,19 +202,24 @@ Fetchez provides registries and execution lifecycles for:
 
 Contributions don't require Python plugins. A working YAML example, reusable source configuration, documentation for an unfamiliar API, or curated bundle can be a valuable addition. The goal is to make useful workflows easy to **discover, reproduce, adapt, and share**.
 
-## Built on Fetchez
+## Documentation & Community
+
+Would you like to know more? Check out the [Official Documentation](https://fetchez.readthedocs.io) to learn about:
+
+* **The Python API** Fetch data, process sources, build and validate recipes and more directly in your application.
+* **Modular Components** Modules, Bundles, Hooks, Presets, Streams, Readers and more.
+* **Composable Recipes** Build reusable YAML-based recipes performing simple fetches or complex workflows.
+* **Extensibility** Build custom Fetchez components as external applications or localized plugins.
+
+Questions, ideas, and new source configurations are welcome in the [community chat](https://cudem.zulip.org/) or through [GitHub issues and pull requests](https://github.com/continuous-dems/fetchez).
+
+### Used By
 
 - **[Globato](https://github.com/continuous-dems/globato)** builds reproducible coastal and topobathymetric DEMs using Fetchez discovery and workflows, elevation-specific readers and hooks, MultiStack accumulation, and multi-resolution interpolation
 - **[Transformez](https://github.com/continuous-dems/transformez)** integrates Fetchez data acquisition into spatial and vertical-reference transformation workflows
 - **[IVERT](https://github.com/continuous-dems/ivert)** provides an independent elevation-validation workflow using ICESat-2 data
 
 Fetchez grew from the CUDEM fetching engine, but its modules, hooks, recipes, and interfaces are designed for broader geospatial engineering applications.
-
-## Documentation & Community
-
-The [Fetchez documentation](https://fetchez.readthedocs.io/) expands on these examples, including generic data sources, recipes and bundles, hooks, Python integration, metadata, readers, and custom extensions.
-
-Questions, ideas, and new source configurations are welcome in the [community chat](https://cudem.zulip.org/) or through [GitHub issues and pull requests](https://github.com/continuous-dems/fetchez).
 
 ## License
 
