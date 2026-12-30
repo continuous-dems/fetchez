@@ -536,6 +536,12 @@ class FetchModule:
         return self
 
     def make_fetch(self, url, **kwargs):
+        """Create a ``Fetch`` wired to the current cancellation event.
+
+        Keyword arguments go to :class:`fetchez.core.Fetch`. Pass ``session`` to
+        send several requests on one HTTP session, which the caller closes.
+        """
+
         execution = self.context.execution if self.context else None
 
         return Fetch(
@@ -594,6 +600,7 @@ class FetchModule:
             - **Concurrency:** This method may run concurrently for different
               entries. Synchronize any shared client state, and lock by
               destination path if multiple workers could target the same file.
+              Open an HTTP session per call, not one for the whole module.
             - **Cancellation:** Check ``self.context.cancelled`` (when
               available) during long operations and before saving output. Let
               ``FetchCancelled`` propagate rather than wrapping it as a regular
@@ -608,14 +615,12 @@ class FetchModule:
         """
         parsed_url = urllib.parse.urlparse(entry["url"])
 
-        fetch = self.make_fetch(
-            entry["url"],
-            headers=self.headers,
-            auth=getattr(self, "auth", None),
-        )
-
         try:
-            with fetch.session:
+            with self.make_fetch(
+                entry["url"],
+                headers=self.headers,
+                auth=getattr(self, "auth", None),
+            ) as fetch:
                 if parsed_url.scheme == "ftp":
                     status = fetch.fetch_ftp_file(
                         entry["dst_fn"],
