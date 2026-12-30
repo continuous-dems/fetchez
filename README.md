@@ -190,18 +190,6 @@ files = fetchez.get(
 
 For custom applications, the module, reader, hook, and recipe interfaces provide more direct control. Python and YAML workflows build on the same extensible component system.
 
-## Extensibility
-
-Fetchez provides registries and execution lifecycles for:
-
-- **Modules and bundles** — Discover data sources and curate reusable collections
-- **Hooks and presets** — Inspect, filter, transform, and process entries, files, and streams
-- **Readers and streams** — Connect acquired data with downstream processing
-- **Recipes, modifiers, and schemas** — Compose, customize, and validate repeatable workflows
-- **Plugins and extensions** — Add domain-specific behavior without changing Fetchez core
-
-Contributions don't require Python plugins. A working YAML example, reusable source configuration, documentation for an unfamiliar API, or curated bundle can be a valuable addition. The goal is to make useful workflows easy to **discover, reproduce, adapt, and share**.
-
 ## Documentation & Community
 
 Would you like to know more? Check out the [Official Documentation](https://fetchez.readthedocs.io) to learn about:
