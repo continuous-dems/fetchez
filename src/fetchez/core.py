@@ -16,6 +16,7 @@ threading, and the base FetchModule class.
 
 import os
 import random
+import zlib
 import time
 import base64
 import threading
@@ -65,6 +66,72 @@ NAMESPACES = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+def _stream_gzip_response(
+    response,
+    output,
+    chunk_size=8192,
+    check_cancelled=None,
+    progress=None,
+):
+    """Stream a gzip-encoded HTTP response into a decoded output file.
+
+    Decodes here, not in urllib3, because urllib3 accepts a truncated gzip
+    stream when the response has no Content-Length. Supports concatenated gzip
+    members and returns the number of encoded bytes received.
+    """
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    encoded_size = 0
+
+    try:
+        for chunk in response.raw.stream(chunk_size, decode_content=False):
+            if check_cancelled is not None:
+                check_cancelled()
+
+            if not chunk:
+                continue
+
+            encoded_size += len(chunk)
+            if progress is not None:
+                progress(len(chunk))
+            pending = chunk
+
+            while pending:
+                if decompressor is None:
+                    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+
+                decoded = decompressor.decompress(pending)
+
+                if decoded:
+                    output.write(decoded)
+
+                if decompressor.eof:
+                    remaining = decompressor.flush()
+
+                    if remaining:
+                        output.write(remaining)
+
+                    # Any unused bytes may contain another gzip member.
+                    pending = decompressor.unused_data
+                    decompressor = None
+                else:
+                    pending = b""
+
+    except urllib3.exceptions.HTTPError as exc:
+        raise IncompleteDownloadError(
+            "Connection interrupted while reading gzip response"
+        ) from exc
+
+    # A stream must finish at the end of a complete gzip member.
+    if decompressor is not None:
+        raise IncompleteDownloadError("Incomplete gzip response")
+
+    return encoded_size
+
+
+# Content-Encoding values that urllib3 may decode.
+_CONTENT_CODINGS = {"gzip", "x-gzip", "deflate", "br", "zstd"}
 
 # Retry policy for transient failures: exponential backoff with full jitter.
 # The wait before retry n is uniform in [0, min(RETRY_BACKOFF_CAP, 2**n)] seconds,
@@ -137,6 +204,23 @@ def fetches_callback(r: List[Any]):
     """
 
     pass
+
+
+def _explicit_accept_encoding(headers, session_headers) -> bool:
+    """Whether the caller chose an Accept-Encoding for a file download.
+
+    Per-request headers win over session headers. A session value counts only
+    if it differs from the default that Requests puts on every session.
+    """
+
+    if any(name.lower() == "accept-encoding" for name in headers):
+        return True
+
+    default = requests.utils.default_headers()["Accept-Encoding"]
+    return any(
+        name.lower() == "accept-encoding" and value not in (None, default)
+        for name, value in session_headers.items()
+    )
 
 
 def validate_content_range(response, expected_start):
@@ -1307,9 +1391,7 @@ class Fetch:
 
             except RetryRangeReset as exc:
                 if range_resets >= 1:
-                    raise FetchError(
-                        f"Repeated HTTP 416 while recovering Range for {self.url}"
-                    ) from exc
+                    raise FetchError(f"Repeated Range reset for {self.url}") from exc
 
                 range_resets += 1
                 attempt -= 1
@@ -1504,6 +1586,7 @@ class Fetch:
 
         part_fn = Path(f"{dst_fn}.part")
         lock_fn = Path(f"{dst_fn}.lock")
+        decoded_fn = Path(f"{part_fn}.decoded")
 
         if not overwrite and dst_fn.exists():
             if not check_size or dst_fn.stat().st_size > 0:
@@ -1522,6 +1605,13 @@ class Fetch:
 
             headers = self.headers.copy()
             headers.pop("Range", None)
+            # Content-Length and Range count bytes of the encoded response, but
+            # the file holds decoded bytes. Request identity so they match,
+            # unless the caller chose an encoding.
+            if not _explicit_accept_encoding(
+                headers, getattr(self.session, "headers", {})
+            ):
+                headers["Accept-Encoding"] = "identity"
 
             mode = "wb"
 
@@ -1570,47 +1660,98 @@ class Fetch:
                     resume_pos = 0
                     mode = "wb"
 
+                codings = [
+                    item.strip().lower()
+                    for item in response.headers.get("Content-Encoding", "").split(",")
+                    if item.strip().lower() not in ("", "identity")
+                ]
+                # Other labels (e.g. "none") are passed through undecoded.
+                encoded = any(item in _CONTENT_CODINGS for item in codings)
+
+                if encoded and response.status_code == 206:
+                    # Range offsets count encoded bytes, which are not on disk.
+                    if resume_pos == 0:
+                        raise FetchError(
+                            f"Unexpected encoded partial response: {self.url}"
+                        )
+                    part_fn.unlink(missing_ok=True)
+                    raise RetryRangeReset()
+
                 if response.status_code == 206:
                     total_size = validate_content_range(response, resume_pos)
                 else:
                     total_size = int(response.headers.get("Content-Length", 0))
 
-                with open(part_fn, mode) as output:
-                    with tqdm(
-                        desc=utils.format_dataset_id(self.url),
-                        total=total_size,
-                        initial=resume_pos,
-                        disable=not (verbose and not self.silent),
-                        unit="B",
-                        unit_scale=True,
-                        unit_divisor=1024,
-                        leave=False,
-                    ) as pbar:
-                        for chunk in response.iter_content(chunk_size=8192):
-                            self._check_cancelled()
+                # Decoded output never goes to .part, so it is never resumed,
+                # even if the process is killed.
+                if encoded:
+                    part_fn.unlink(missing_ok=True)
+                    output_fn, mode = decoded_fn, "wb"
+                else:
+                    output_fn = part_fn
 
-                            if chunk:
-                                output.write(chunk)
-                                pbar.update(len(chunk))
+                try:
+                    received = 0
 
-                if check_size and total_size > 0:
-                    actual_size = part_fn.stat().st_size
+                    with open(output_fn, mode) as output:
+                        with tqdm(
+                            desc=utils.format_dataset_id(self.url),
+                            total=total_size,
+                            initial=resume_pos,
+                            disable=not (verbose and not self.silent),
+                            unit="B",
+                            unit_scale=True,
+                            unit_divisor=1024,
+                            leave=False,
+                        ) as pbar:
+                            if codings in (["gzip"], ["x-gzip"]):
+                                received = _stream_gzip_response(
+                                    response,
+                                    output,
+                                    check_cancelled=self._check_cancelled,
+                                    progress=pbar.update,
+                                )
+                            else:
+                                for chunk in response.iter_content(chunk_size=8192):
+                                    self._check_cancelled()
 
-                    if actual_size < total_size:
-                        raise IncompleteDownloadError(
-                            f"Incomplete download: {actual_size}/{total_size}"
-                        )
+                                    if encoded:
+                                        # Progress and size count bytes received.
+                                        received = response.raw.tell()
+                                        pbar.update(received - pbar.n)
 
-                    if actual_size > total_size:
-                        raise FetchError(
-                            f"Download exceeds expected size: "
-                            f"{actual_size}/{total_size}"
-                        )
+                                    if chunk:
+                                        output.write(chunk)
+                                        if not encoded:
+                                            pbar.update(len(chunk))
 
-                self._check_cancelled()
+                                if encoded:
+                                    received = response.raw.tell()
 
-                os.replace(part_fn, dst_fn)
-                return 0
+                    if check_size and total_size > 0:
+                        actual_size = received if encoded else output_fn.stat().st_size
+
+                        if actual_size < total_size:
+                            raise IncompleteDownloadError(
+                                f"Incomplete download: {actual_size}/{total_size}"
+                            )
+
+                        if actual_size > total_size:
+                            raise FetchError(
+                                f"Download exceeds expected size: "
+                                f"{actual_size}/{total_size}"
+                            )
+
+                    self._check_cancelled()
+
+                    os.replace(output_fn, dst_fn)
+                    return 0
+
+                except (zlib.error, requests.exceptions.ContentDecodingError) as exc:
+                    raise FetchError(f"Invalid encoded response: {exc}") from exc
+
+                finally:
+                    decoded_fn.unlink(missing_ok=True)
 
         try:
             with lock:
