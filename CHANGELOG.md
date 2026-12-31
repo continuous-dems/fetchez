@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Improve `tests/conftest.py` marker selection
 - **WA DNR (`wadnr`):** Send the catalog and download requests on one shared session.
 
+### Fixed
+
+- `csvreader` selects the first column by its position (`fields: [0, 2]`), skips the same lines on every read, and applies `quotechar` and `as_dict`.
+
 ## [0.14.5 - 12-30-26]
 
 ### Added
