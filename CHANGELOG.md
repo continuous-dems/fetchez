@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Introduce `FetchHTTPError` for structured HTTP error reporting, preserving compatibility with the existing `FetchError` exception hierarchy.
+- Add offline Earthdata regression tests covering authentication, discovery, Harmony job submission and polling, cancellation, caching, and resource ownership.
+- Add opt-in Earthdata module health tests for public CMR discovery and authenticated Harmony subset acquisition, with a configurable polling deadline.
 - Add `integration` marker and `--strict-markers` to pytest config.
 - Add integration tests
 - Add an optional `session` argument to `Fetch`, so that several requests share cookies, credentials and connections. `Fetch` never closes a supplied session.
@@ -16,8 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Update Earthdata to use managed acquisition sessions and responses through `FetchModule.make_fetch()`.
+- Modernize IVERT-contributed Earthdata regression tests to exercise the real Fetchez acquisition infrastructure while mocking external HTTP requests.
+- Restricte Earthdata credential injection to trusted HTTPS Earthdata hostnames.
+- Add bounded consecutive-failure handling and cancellation-aware waits to Harmony job polling.
 - Improve `tests/conftest.py` marker selection
 - **WA DNR (`wadnr`):** Send the catalog and download requests on one shared session.
+
+### Fixed
+
+- Correct CMR `strict_search` behavior to distinguish acquisition failures and malformed responses from successful empty searches.
+- Prevent unsuccessful Earthdata discovery results from being cached as valid empty results.
+- Correct Harmony submission and status response validation.
+- Prevent indefinite Harmony polling following permanent acquisition failures or unexpected exceptions.
+- Fix Harmony result discovery for data URLs containing query parameters.
+- Preserve Harmony preview skipping, paused-job resumption, and downstream IVERT compatibility.
 
 ## [0.14.5 - 12-30-26]
 

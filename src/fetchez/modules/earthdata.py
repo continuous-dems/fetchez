@@ -18,10 +18,12 @@ import os
 import time
 import datetime
 import logging
-import requests
-from requests.auth import AuthBase
 from tqdm.auto import tqdm
 from typing import Dict, Optional
+
+import requests
+from requests.auth import AuthBase
+from urllib.parse import urlsplit
 
 from fetchez import core
 from fetchez import utils
@@ -48,15 +50,24 @@ HARMONY_BASE_URL = "https://harmony.earthdata.nasa.gov"
 
 
 class EarthdataAuth(AuthBase):
-    """Custom Auth handler that mimics .netrc behavior across redirects."""
+    """Apply Earthdata credentials only to trusted HTTPS destinations."""
 
     def __init__(self, b64_credentials):
         self.b64_credentials = b64_credentials
 
+    @staticmethod
+    def allows_url(url: str) -> bool:
+        parsed = urlsplit(url)
+        hostname = (parsed.hostname or "").lower()
+
+        return parsed.scheme == "https" and (
+            hostname == "earthdata.nasa.gov" or hostname.endswith(".earthdata.nasa.gov")
+        )
+
     def __call__(self, r):
-        # Only inject the Authorization header for NASA Earthdata domains
-        if "earthdata.nasa.gov" in r.url.lower():
+        if self.allows_url(r.url):
             r.headers["Authorization"] = f"Basic {self.b64_credentials}"
+
         return r
 
 
@@ -178,11 +189,18 @@ class EarthData(FetchModule):
             return ".."
 
     def harmony_ping_for_status(
-        self, job_id: str, ping_request: str = "status"
+        self,
+        job_id: str,
+        ping_request: str = "status",
     ) -> Optional[Dict]:
-        """Check status of a Harmony Job."""
+        valid_requests = [
+            "status",
+            "pause",
+            "resume",
+            "cancel",
+            "skip-preview",
+        ]
 
-        valid_requests = ["status", "pause", "resume", "cancel", "skip-preview"]
         base_url = f"{HARMONY_BASE_URL}/jobs/{job_id}"
 
         if ping_request in valid_requests[1:]:
@@ -190,11 +208,20 @@ class EarthData(FetchModule):
         else:
             status_url = base_url
 
-        req = core.Fetch(status_url, headers=self.headers, auth=self.auth).fetch_req(
-            timeout=10
-        )
-        if req and req.status_code == 200:
-            return req.json()
+        with self.make_fetch(
+            status_url,
+            headers=self.headers,
+            auth=self.auth,
+        ) as fetch:
+            with fetch.fetch_req(timeout=10) as req:
+                if req.status_code == 200:
+                    try:
+                        return req.json()
+                    except requests.exceptions.JSONDecodeError as exc:
+                        raise core.FetchError(
+                            "Harmony returned an invalid JSON response for job status."
+                        ) from exc
+
         return None
 
     def harmony_make_request(self) -> Optional[Dict]:
@@ -215,30 +242,44 @@ class EarthData(FetchModule):
         if start_t != ".." or end_t != "..":
             harmony_data["datetime"] = f"{start_t}/{end_t}"
 
-        logger.debug(f"Submitting Harmony Request for {self.short_name}...")
-
-        req = core.Fetch(
-            self._harmony_url, headers=self.headers, auth=self.auth
-        ).fetch_req(params=harmony_data, timeout=30)
-
-        if req and req.status_code in [200, 201, 202]:
-            try:
-                return req.json()
-            except requests.exceptions.JSONDecodeError:
-                logger.error(
-                    "Harmony API returned HTML instead of JSON. You likely need to log into "
-                    "https://urs.earthdata.nasa.gov and explicitly approve the 'Harmony' application "
-                    "in your profile, or your authentication has been rejected."
-                )
-                logger.debug(f"Response snippet: {req.text[:500]}")
-                return None
-
-        logger.error(
-            f"Harmony request failed: {req.status_code if req else 'No Response'}"
+        logger.debug(
+            "Submitting Harmony Request for %s...",
+            self.short_name,
         )
-        if req:
-            logger.debug(req.text)
-        return None
+
+        try:
+            with self.make_fetch(
+                self._harmony_url,
+                headers=self.headers,
+                auth=self.auth,
+            ) as fetch:
+                with fetch.fetch_req(
+                    params=harmony_data,
+                    timeout=30,
+                ) as response:
+                    status = response.json()
+
+        except requests.exceptions.JSONDecodeError as exc:
+            self._discovery_failed = True
+            raise core.FetchError(
+                "Harmony returned an invalid JSON response. "
+                "Check Earthdata authentication and Harmony "
+                "application authorization."
+            ) from exc
+
+        except core.FetchError:
+            self._discovery_failed = True
+            raise
+
+        if (
+            not isinstance(status, dict)
+            or not isinstance(status.get("jobID"), str)
+            or not status["jobID"].strip()
+        ):
+            self._discovery_failed = True
+            raise core.FetchError("Harmony response did not contain a valid job ID.")
+
+        return status
 
     def earthdata_set_config(self) -> Dict:
         """Configure CMR Search Parameters."""
@@ -268,38 +309,61 @@ class EarthData(FetchModule):
         return data
 
     def _search_failed(self, message, cause=None):
-        """Raise EarthdataSearchError, or warn if strict_search is off."""
+        self._discovery_failed = True
+
         if self.strict_search:
             raise EarthdataSearchError(message) from cause
-        logger.warning(f"{message} Treating it as no results.")
+
+        logger.warning(
+            "%s Treating it as no results for this execution.",
+            message,
+        )
 
     def _run_cmr_search(self):
         """Execute standard CMR Granule Search."""
 
         params = self.earthdata_set_config()
-        logger.debug(f"Searching CMR for {self.short_name}...")
 
-        req = core.Fetch(self._cmr_url).fetch_req(params=params)
+        logger.debug(
+            "Searching CMR for %s...",
+            self.short_name,
+        )
 
-        # A failed request is falsy, whether no answer came back or an HTTP error.
-        if not req:
-            status = getattr(req, "status_code", None)
+        try:
+            with self.make_fetch(self._cmr_url) as fetch:
+                with fetch.fetch_req(params=params) as response:
+                    payload = response.json()
+
+        except core.FetchCancelled:
+            raise
+
+        except (core.FetchError, requests.RequestException) as exc:
             self._search_failed(
-                f"CMR search for {self.short_name} failed"
-                + (f" (HTTP {status})" if status is not None else " (no response)")
-                + "."
+                f"CMR search for {self.short_name} failed: {exc}",
+                exc,
             )
             return
 
         try:
-            feed = req.json().get("feed", {})
-            entries = feed.get("entry", [])
-        except Exception as e:
+            entries = payload["feed"]["entry"]
+
+            if not isinstance(entries, list):
+                raise ValueError("CMR entries must be a list")
+
+            if not all(isinstance(entry, dict) for entry in entries):
+                raise ValueError("Invalid CMR granule entry")
+
+        except (KeyError, TypeError, ValueError) as exc:
             self._search_failed(
-                f"Could not read the CMR response for {self.short_name}: {e}", e
+                f"Invalid CMR response for {self.short_name}: {exc}",
+                exc,
             )
             return
-        logger.debug(f"CMR returned {len(entries)} potential granules.")
+
+        logger.debug(
+            "CMR returned %d potential granules.",
+            len(entries),
+        )
 
         # Prepare Shapely Polygon for precise filtering
         search_geom = None
@@ -348,6 +412,17 @@ class EarthData(FetchModule):
                                 dataset_id=entry.get("dataset_id"),
                             )
 
+    def _poll_wait(self, seconds):
+        """Wait between Harmony status requests, respecting cancellation."""
+        event = (
+            self.context.execution.cancel_event if self.context is not None else None
+        )
+
+        if event is None:
+            time.sleep(seconds)
+        elif event.wait(seconds):
+            raise core.FetchCancelled("Harmony polling cancelled")
+
     def _run_harmony_subset(self):
         """Execute Harmony Subset Job."""
 
@@ -377,88 +452,110 @@ class EarthData(FetchModule):
                 "accepted",
                 "queued",
             }
+            max_poll_failures = 3
+            poll_failures = 0
 
             with tqdm(total=100) as pbar:
                 while True:
                     try:
                         status = self.harmony_ping_for_status(self.subset_job_id)
-                        if not status:
-                            time.sleep(10)
-                            continue
 
-                        progress = status.get("progress", 0)
-                        state = status.get("status", "unknown")
+                    except core.FetchCancelled:
+                        raise
 
-                        if state == "successful":
-                            pbar.update(100 - pbar.n)
-                            logger.debug("Harmony Job Successful. Processing links...")
-                            for link in status.get("links", []):
-                                href = link.get("href", "")
-                                # Only grab data files
-                                if href.endswith((".h5", ".nc", ".tif", ".tiff")):
-                                    base_name = os.path.basename(href)
-                                    # Clean up query params if present
-                                    if "?" in base_name:
-                                        base_name = base_name.split("?")[0]
+                    except core.FetchRetryExhausted:
+                        poll_failures += 1
 
-                                    self.add_entry_to_results(
-                                        url=href,
-                                        dst_fn=base_name,
-                                        data_type=f"{self.short_name}_subset",
-                                        job_id=self.subset_job_id,
-                                    )
-                            break
-
-                        elif state in ["failed", "canceled"]:
-                            logger.error(
-                                f"Harmony Job {state}: {status.get('message', '')}"
-                            )
+                        if poll_failures >= max_poll_failures:
                             self._discovery_failed = True
-                            break
+                            raise
 
-                        elif state == "complete_with_errors":
-                            logger.warning(
-                                f"Harmony Job completed with errors: {status.get('message', '')}. "
-                                f"Partial results may be available."
-                            )
-                            self._discovery_failed = True
-                            break
+                        logger.warning(
+                            "Harmony polling failed (%d/%d); retrying.",
+                            poll_failures,
+                            max_poll_failures,
+                        )
 
-                        elif state == "running":
-                            pbar.update(float(progress) - pbar.n)
-                            logger.debug(f"Harmony Job Running: {progress}%")
-                            time.sleep(15)
-                        elif state == "paused":
-                            self.harmony_ping_for_status(self.subset_job_id, "resume")
-                            time.sleep(10)
-                        elif state == "previewing":
-                            # A job over Harmony's preview threshold processes a
-                            # small batch first and then pauses until told to go
-                            # on. Skip the preview so it runs straight through.
-                            # If the skip is refused the job still ends up
-                            # paused, and the resume above picks it up.
-                            logger.debug(
-                                "Harmony Job is previewing; skipping the preview."
-                            )
-                            self.harmony_ping_for_status(
-                                self.subset_job_id, "skip-preview"
-                            )
-                            time.sleep(10)
-                        elif state in _IN_PROGRESS_STATES:
-                            logger.debug(f"Harmony Job Status: {state}")
-                            time.sleep(10)
-                        else:
-                            # Unrecognised terminal-or-unknown state - do not loop forever.
-                            logger.warning(
-                                f"Harmony Job returned unrecognised status '{state}'; "
-                                f"stopping poll."
-                            )
-                            self._discovery_failed = True
-                            break
+                        self._poll_wait(15)
+                        continue
 
-                    except Exception as e:
-                        logger.exception(f"Harmony polling failed: {e}")
-                        time.sleep(15)
+                    except core.FetchError:
+                        self._discovery_failed = True
+                        raise
+
+                    if (
+                        not isinstance(status, dict)
+                        or not isinstance(status.get("status"), str)
+                        or not status["status"]
+                    ):
+                        self._discovery_failed = True
+                        raise core.FetchError("Harmony returned an invalid job status.")
+
+                    poll_failures = 0
+
+                    progress = status.get("progress", 0)
+                    state = status["status"]
+
+                    if state == "successful":
+                        pbar.update(100 - pbar.n)
+                        logger.debug("Harmony Job Successful. Processing links...")
+                        for link in status.get("links", []):
+                            href = link.get("href", "")
+                            # Only grab data files
+                            href = link.get("href", "")
+                            path = urlsplit(href).path
+
+                            if path.lower().endswith((".h5", ".nc", ".tif", ".tiff")):
+                                self.add_entry_to_results(
+                                    url=href,
+                                    dst_fn=os.path.basename(path),
+                                    data_type=f"{self.short_name}_subset",
+                                    job_id=self.subset_job_id,
+                                )
+                        break
+
+                    elif state in ["failed", "canceled"]:
+                        logger.error(
+                            f"Harmony Job {state}: {status.get('message', '')}"
+                        )
+                        self._discovery_failed = True
+                        break
+
+                    elif state == "complete_with_errors":
+                        logger.warning(
+                            f"Harmony Job completed with errors: {status.get('message', '')}. "
+                            f"Partial results may be available."
+                        )
+                        self._discovery_failed = True
+                        break
+
+                    elif state == "running":
+                        pbar.update(float(progress) - pbar.n)
+                        logger.debug(f"Harmony Job Running: {progress}%")
+                        self._poll_wait(15)
+                    elif state == "paused":
+                        self.harmony_ping_for_status(self.subset_job_id, "resume")
+                        self._poll_wait(10)
+                    elif state == "previewing":
+                        # A job over Harmony's preview threshold processes a
+                        # small batch first and then pauses until told to go
+                        # on. Skip the preview so it runs straight through.
+                        # If the skip is refused the job still ends up
+                        # paused, and the resume above picks it up.
+                        logger.debug("Harmony Job is previewing; skipping the preview.")
+                        self.harmony_ping_for_status(self.subset_job_id, "skip-preview")
+                        self._poll_wait(10)
+                    elif state in _IN_PROGRESS_STATES:
+                        logger.debug(f"Harmony Job Status: {state}")
+                        self._poll_wait(10)
+                    else:
+                        # Unrecognised terminal-or-unknown state - do not loop forever.
+                        logger.warning(
+                            f"Harmony Job returned unrecognised status '{state}'; "
+                            f"stopping poll."
+                        )
+                        self._discovery_failed = True
+                        break
 
     def run(self):
         """Run the EarthData fetch module."""
@@ -524,7 +621,7 @@ class IceSat2(EarthData):
                     "ATL03": "C3326974349-NSIDC_CPRD",
                     "ATL08": "C3565574177-NSIDC_CPRD",
                 },
-                # Add newer versions (007, etc) as needed
+                # Add newer versions (008, etc) as needed
             }
             if version in collection_map and short_name in collection_map[version]:
                 short_name = collection_map[version][short_name]
