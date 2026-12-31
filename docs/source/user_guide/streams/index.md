@@ -11,6 +11,7 @@ For an introduction to stream, readers and profiles, see [Streams and Readers](.
 
 raster_streams
 vector_streams
+table_streams
 ```
 
 ## Discovering available readers

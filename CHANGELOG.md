@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add an optional `session` argument to `Fetch`, so that several requests share cookies, credentials and connections. `Fetch` never closes a supplied session.
 - `Fetch` is a context manager that closes the session it created.
 - Add a generic `pyogrio` reader and profile that stream vector features in chunks (`vector-stream`): geometries, attributes and feature IDs, by layer, region, columns and condition.
+- Add a generic `delimited` reader and profile that stream CSV, XYZ and other delimited text in chunks (`table-stream`): one NumPy array per column, by columns and region.
 
 ### Changed
 
