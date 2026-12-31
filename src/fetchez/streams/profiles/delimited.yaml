@@ -1,0 +1,18 @@
+name: delimited
+description: Reader profile for chunked columns of delimited text, such as CSV and XYZ.
+category: tabular
+topics:
+  - csv
+  - xyz
+  - tabular-data
+  - chunked-reading
+use_cases:
+  - reading CSV and XYZ files as NumPy columns
+relationships:
+  data_type: csv
+  reader: delimited
+data_type: csv
+reader:
+  name: delimited
+  args:
+    chunk_size: 50000
