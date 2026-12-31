@@ -245,7 +245,12 @@ def test_region_with_extended_crs(tmp_path):
 
 
 def test_unknown_source_crs_requires_override_only_for_spatial_selection(tmp_path):
-    path = write_points(tmp_path / "unknown.shp", crs=None, offset=500_000)
+    with pytest.warns(UserWarning, match="'crs' was not provided"):
+        path = write_points(
+            tmp_path / "unknown.shp",
+            crs=None,
+            offset=500_000,
+        )
     reader = VectorReader(path)
     assert reader.read_context().crs is None
     assert reader.get_srs() is None
