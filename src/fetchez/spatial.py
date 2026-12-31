@@ -941,7 +941,47 @@ class Region:
 
         return self.intersection(other, default=default) is not None
 
-    def contains_xy(self, x, y) -> bool:
+    def intersects_bounds(
+        self,
+        other: "Region",
+        *,
+        default="EPSG:4326",
+    ) -> bool:
+        """Return whether two regions have inclusive bounds overlap.
+
+        Unlike intersects(), permits zero-area intersections and
+        degenerate region bounds.
+
+        Both regions must have equivalent horizontal CRSs.
+        """
+
+        if not self.valid_p(check_xy=False):
+            raise ValueError("Cannot intersect invalid regions")
+
+        if not other.valid_p(check_xy=False):
+            raise ValueError("Cannot intersect invalid regions")
+
+        src_crs = self.get_crs(default=default)
+        other_crs = other.get_crs(default=default)
+
+        if not src_crs.equals(
+            other_crs,
+            ignore_axis_order=True,
+        ):
+            raise ValueError(
+                "Cannot intersect regions with different CRSs: "
+                f"{src_crs.to_string()} and "
+                f"{other_crs.to_string()}"
+            )
+
+        return (
+            self.xmin <= other.xmax
+            and self.xmax >= other.xmin
+            and self.ymin <= other.ymax
+            and self.ymax >= other.ymin
+        )
+
+    def contains_xy(self, x, y):
         """Return a mask of coordinates within the region.
 
         Coordinates must be in the region's CRS.
