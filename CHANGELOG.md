@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Spatial:** Add `Region.contains_xy()` for inclusive coordinate containment checks, supporting scalar coordinates, NumPy arrays and degenerate region bounds. Provides a reusable spatial selection primitive for generic readers, stream hooks and downstream applications.
 - Add `fetchez regions grid` to inspect raster dimensions, effective extent, geotransform, CRS, and uncompressed array-size estimates.
 - Add `integration` marker and `--strict-markers` to pytest config.
 - Add integration tests
@@ -18,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Spatial:** Extend `horizontal_crs()` to resolve the horizontal component of CRS definitions containing named vertical datum suffixes (e.g., `EPSG:32631+mllw`). Standard CRS resolution remains the primary mechanism, with a targeted fallback for extended EPSG notation.
+- **Spatial:** Improve compatibility of CRS-aware region operations and increment utilities with the extended CRS definitions used throughout the Continuous DEMs ecosystem.
 - Improve `tests/conftest.py` marker selection
 - **WA DNR (`wadnr`):** Send the catalog and download requests on one shared session.
 
