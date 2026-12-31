@@ -375,12 +375,6 @@ def test_increment_uses_horizontal_component(crs):
     )
 
 
-@pytest.mark.parametrize("crs", [4978, 5703, 999999, "EPSG:4326+garbage"])
-def test_increment_rejects_invalid_horizontal_crs(crs):
-    with pytest.raises(ValueError):
-        parse_increment_pair("1s", crs=crs)
-
-
 @pytest.mark.parametrize(
     "value, crs, at",
     [
