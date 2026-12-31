@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Readers (vector):** Consolidate vector reader spatial selection and horizontal CRS resolution with `fetchez.spatial`, removing reader-specific CRS parsing and aligning spatial behavior with the raster, table, and point-cloud readers.
+- **Readers (vector):** Preserve complete compound and extended source CRS definitions in vector streams while resolving their horizontal components for regional selection.
+- **Readers (vector):** Require a known source CRS or explicit `src_srs` when spatially selecting vector features, rather than implicitly assuming EPSG:4326 for datasets without CRS metadata.
+
 - **Readers (table):** Consolidated generic delimited table reader spatial operations using `Region.warp()` and `Region.contains_xy()`, removing duplicated CRS parsing and bounding-box selection logic.
 - **Readers (table):** Improved consistency of table reader spatial selection with the shared spatial API, including support for compound, three-dimensional, and extended CRS definitions while preserving complete source CRS metadata.
 - **Readers (Point Cloud):** Consolidate spatial subsetting using the shared `Region.warp()`, `Region.contains_xy()` and `Region.intersects_bounds()` utilities, removing reader-specific CRS parsing and coordinate containment logic.

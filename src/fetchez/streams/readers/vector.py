@@ -62,8 +62,10 @@ class VectorReader(BaseReader):
         chunk_size: Largest number of features in one chunk. Every chunk opens
             the source again, and a format such as GeoJSON is parsed as a whole
             each time, so small chunks of a large file are slow.
-        region: Read only the features that intersect it. A region without a
-            CRS is in EPSG:4326. It is ignored for a table without geometries.
+        region: Select features using the region bounds transformed to the
+            effective horizontal source CRS. A region without a CRS defaults
+            to EPSG:4326. Spatial layers with unknown CRS require src_srs.
+            Nonspatial tables ignore the region. Geometries are not clipped.
         src_srs: CRS of the coordinates, in place of the one the source declares.
     """
 
@@ -122,10 +124,15 @@ class VectorReader(BaseReader):
             logger.debug("%s has no geometries to crop.", context.source)
             return None
 
-        srs = str(self.get_srs() or "EPSG:4326")
-        # A vertical suffix, as in "EPSG:4326+mllw", need not be one that PROJ knows.
-        if "+" in srs and not srs.startswith("+") and "[" not in srs:
-            srs = srs.split("+")[0]
+        srs = self.get_srs()
+        if srs is None:
+            raise ValueError(
+                f"Cannot spatially filter {context.source}: source CRS is unknown; "
+                "specify src_srs."
+            )
+
+        # Region.warp resolves both horizontal CRSs, including extended
+        # vertical datum suffixes, without changing the caller's region.
         return self.region.copy().warp(srs, default="EPSG:4326").to_bbox()
 
     def _read_chunks(self):
