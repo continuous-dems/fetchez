@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 fetchez.streams.readers.table
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Generic, chunked reading of delimited text (CSV, XYZ, ...) for Fetchez.
 
@@ -25,6 +25,7 @@ from numbers import Integral
 
 import numpy as np
 
+from fetchez.spatial import Region
 from .base import BaseReader
 
 logger = logging.getLogger(__name__)
@@ -312,8 +313,8 @@ class TableReader(BaseReader):
                     malformed += 1
         return array, malformed
 
-    def _bbox(self):
-        """Bounds of the region in the horizontal CRS of the coordinates."""
+    def _crop_region(self, crs) -> Region | None:
+        """Return the selection region in the coordinates' horizontal CRS."""
         if self.region is None:
             return None
 
@@ -324,11 +325,10 @@ class TableReader(BaseReader):
             )
             return None
 
-        srs = str(self.get_srs() or "EPSG:4326")
-        # A vertical suffix, as in "EPSG:4326+mllw", need not be one that PROJ knows.
-        if "+" in srs and not srs.startswith("+") and "[" not in srs:
-            srs = srs.split("+")[0]
-        return self.region.copy().warp(srs, default="EPSG:4326").to_bbox()
+        return self.region.copy().warp(
+            crs or "EPSG:4326",
+            default="EPSG:4326",
+        )
 
     def _read_chunks(self):
         context = self.read_context()
@@ -345,9 +345,10 @@ class TableReader(BaseReader):
             selected = [self._position(column, names) for column in self.columns]
 
         crs = self.get_srs()
-        bbox = self._bbox()
+        crop_region = self._crop_region(crs)
+
         located = []
-        if bbox is not None:
+        if crop_region is not None:
             located = [self._position(column, names) for column in (self.x, self.y)]
 
         malformed = uneven = start = 0
@@ -379,10 +380,10 @@ class TableReader(BaseReader):
                 fields = {names[position]: arrays[position] for position in selected}
                 numbers = np.arange(start, start + count)
                 start += count
-                if bbox is not None:
+                if crop_region is not None:
                     x, y = (arrays[position] for position in located)
-                    inside = (x >= bbox[0]) & (x <= bbox[2])
-                    inside &= (y >= bbox[1]) & (y <= bbox[3])
+                    inside = crop_region.contains_xy(x, y)
+
                     fields = {name: array[inside] for name, array in fields.items()}
                     numbers = numbers[inside]
 

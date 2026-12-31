@@ -134,15 +134,6 @@ def test_region_columns_and_types_select(stations, size):
     assert chunks[0]["fields"]["depth"].dtype == "float32"
 
 
-def test_region_is_transformed_to_the_source_crs(tmp_path):
-    path = write_text(tmp_path, "500000 4649776\n600000 4649776\n")
-    reader = TableReader(
-        path, x=0, y=1, src_srs="EPSG:32610+mllw", region=[-123.1, -122.9, 41.9, 42.1]
-    )
-
-    assert column(reader, "field_1") == [500000]
-
-
 def test_region_without_coordinates_keeps_all_and_says_so(stations, caplog):
     reader = TableReader(stations, region=[0, 1, 0, 1])
 
@@ -250,3 +241,190 @@ def test_profile_reads_a_stream(stations):
         44.25,
         44.0,
     ]
+
+
+@pytest.mark.parametrize(
+    "src_srs",
+    [
+        "EPSG:32610",
+        "EPSG:32610+mllw",
+        "EPSG:32610+5703",
+    ],
+)
+def test_region_is_transformed_to_the_source_crs(tmp_path, src_srs):
+    path = write_text(
+        tmp_path,
+        "500000 4649776\n600000 4649776\n",
+    )
+    reader = TableReader(
+        path,
+        x=0,
+        y=1,
+        src_srs=src_srs,
+        region=[-123.1, -122.9, 41.9, 42.1],
+    )
+
+    (chunk,) = reader.yield_chunks()
+
+    assert chunk["fields"]["field_1"].tolist() == [500000]
+    assert chunk["fields"]["field_2"].tolist() == [4649776]
+    assert chunk["rows"].tolist() == [0]
+    assert chunk["crs"] == src_srs
+
+
+def test_projected_region_with_geographic_coordinates(tmp_path):
+    path = write_text(
+        tmp_path,
+        "-123.0 42.0 10\n-122.0 42.0 20\n-123.0 43.0 30\n",
+    )
+
+    region = Region(
+        490000,
+        510000,
+        4640000,
+        4660000,
+        srs="EPSG:32610",
+    )
+
+    reader = TableReader(
+        path,
+        x=0,
+        y=1,
+        src_srs="EPSG:4326",
+        region=region,
+    )
+
+    (chunk,) = reader.yield_chunks()
+
+    assert chunk["rows"].tolist() == [0]
+    assert chunk["fields"]["field_3"].tolist() == [10]
+    assert chunk["crs"] == "EPSG:4326"
+
+
+@pytest.mark.parametrize("size", [1, 3, 50])
+@pytest.mark.parametrize("fast_path", [True, False])
+def test_region_includes_boundaries(tmp_path, monkeypatch, size, fast_path):
+    path = write_text(
+        tmp_path,
+        "0 0 10\n"
+        "2 0 20\n"
+        "0 2 30\n"
+        "2 2 40\n"
+        "1 1 50\n"
+        "-0.1 1 60\n"
+        "2.1 1 70\n"
+        "1 -0.1 80\n"
+        "1 2.1 90\n"
+        "nan 1 100\n"
+        "1 nan 110\n"
+        "inf 1 120\n"
+        "1 -inf 130\n",
+    )
+
+    if not fast_path:
+        monkeypatch.setattr(
+            TableReader,
+            "_read_numbers",
+            lambda *args: None,
+        )
+
+    reader = TableReader(
+        path,
+        x=0,
+        y=1,
+        region=Region(0, 2, 0, 2, srs="EPSG:4326"),
+        src_srs="EPSG:4326",
+        chunk_size=size,
+    )
+
+    chunks = list(reader.yield_chunks())
+
+    rows = np.concatenate([chunk["rows"] for chunk in chunks])
+    values = np.concatenate([chunk["fields"]["field_3"] for chunk in chunks])
+
+    assert rows.tolist() == [0, 1, 2, 3, 4]
+    assert values.tolist() == [10, 20, 30, 40, 50]
+
+
+def test_region_is_not_modified(tmp_path):
+    path = write_text(
+        tmp_path,
+        "500000 4649776\n600000 4649776\n",
+    )
+
+    region = Region(
+        -123.1,
+        -122.9,
+        41.9,
+        42.1,
+        srs="EPSG:4326",
+    )
+    original = region.copy()
+
+    reader = TableReader(
+        path,
+        x=0,
+        y=1,
+        src_srs="EPSG:32610",
+        region=region,
+    )
+
+    assert column(reader, "field_1") == [500000]
+
+    # The caller's region must remain unchanged.
+    assert region.to_list() == original.to_list()
+    assert region.srs == original.srs
+
+    # The reader's region must also remain unchanged.
+    assert reader.region.to_list() == original.to_list()
+    assert reader.region.srs == original.srs
+
+    # Repeated iteration should produce the same result.
+    assert column(reader, "field_1") == [500000]
+
+
+@pytest.mark.parametrize("size", [1, 50])
+def test_region_without_matching_rows(stations, size):
+    reader = TableReader(
+        stations,
+        x="lon",
+        y="lat",
+        region=Region(0, 1, 0, 1, srs="EPSG:4326"),
+        src_srs="EPSG:4326",
+        chunk_size=size,
+    )
+
+    assert list(reader.yield_chunks()) == []
+
+
+@pytest.mark.parametrize(
+    "src_srs, region",
+    [
+        (
+            "not-a-crs",
+            Region(-125, -124, 44, 45),
+        ),
+        (
+            "EPSG:5703",
+            Region(-125, -124, 44, 45),
+        ),
+        (
+            "EPSG:4326",
+            Region(-124, -125, 44, 45),
+        ),
+        (
+            "EPSG:4326",
+            Region(-125, -124, 44, 45, srs="not-a-crs"),
+        ),
+    ],
+)
+def test_invalid_spatial_inputs_raise(stations, src_srs, region):
+    with pytest.raises(ValueError):
+        reader = TableReader(
+            stations,
+            x="lon",
+            y="lat",
+            region=region,
+            src_srs=src_srs,
+        )
+        list(reader.yield_chunks())
