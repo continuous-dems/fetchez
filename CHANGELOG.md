@@ -5,12 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added
+
+
+### Changed
+
+
+### Fixed
+
+
 ## [Unreleased]
 
 ### Added
 
+- **Readers (Raster):** Preserve the complete effective source SRS, including vertical datum information, in raster stream context metadata.
+- **Readers (Raster):** Allow `RasterReader.get_srs()` to reuse an already-open Rasterio dataset.
+- **Readers (Raster):** Expand raster reader regression tests for CRS precedence, projected spatial selection, missing CRS handling, compound CRSs, output profile consistency, and dataset ownership.
 - **Spatial:** Add `Region.intersects_bounds()` for inclusive bounding-box overlap checks, supporting boundary-only intersections and degenerate bounds while enforcing horizontal CRS compatibility.
-- **Readers (Point Cloud):** Support slash-separated LAS/LAZ classification selections (e.g., `"2/29/40"`) alongside individual integer codes and sequences of codes.
+- y Support slash-separated LAS/LAZ classification selections (e.g., `"2/29/40"`) alongside individual integer codes and sequences of codes.
 - **Spatial:** Add `Region.contains_xy()` for inclusive coordinate containment checks, supporting scalar coordinates, NumPy arrays and degenerate region bounds. Provides a reusable spatial selection primitive for generic readers, stream hooks and downstream applications.
 - Add `fetchez regions grid` to inspect raster dimensions, effective extent, geotransform, CRS, and uncompressed array-size estimates.
 - Add `integration` marker and `--strict-markers` to pytest config.
@@ -23,10 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Readers (Raster):** Consolidate raster reader CRS normalization and spatial selection with `fetchez.spatial.horizontal_crs()`, `Region.warp()`, and `Region.to_window()`, aligning behavior with the generic vector, table, and point-cloud readers.
+- **Readers (Raster):** Simplify raster reader source SRS resolution and remove redundant `_crop_crs()` and pixel-window clipping logic.
+- **Readers (Raster):** Consistently expose the horizontal CRS in raster stream chunks while preserving the complete source SRS separately.
+- **Readers (Raster):** Preserve unknown raster CRSs rather than implicitly assuming EPSG:4326; warn and read uncropped when spatial selection is requested without a known CRS.
+- **Readers (Raster):** Propagate dataset opening errors and invalid explicit CRS definitions instead of silently falling back.
+- **Readers (Raster):** Replace mocked spatial regions in raster reader tests with real `Region` instances.
+
 - **Readers (vector):** Consolidate vector reader spatial selection and horizontal CRS resolution with `fetchez.spatial`, removing reader-specific CRS parsing and aligning spatial behavior with the raster, table, and point-cloud readers.
 - **Readers (vector):** Preserve complete compound and extended source CRS definitions in vector streams while resolving their horizontal components for regional selection.
 - **Readers (vector):** Require a known source CRS or explicit `src_srs` when spatially selecting vector features, rather than implicitly assuming EPSG:4326 for datasets without CRS metadata.
-
 - **Readers (table):** Consolidated generic delimited table reader spatial operations using `Region.warp()` and `Region.contains_xy()`, removing duplicated CRS parsing and bounding-box selection logic.
 - **Readers (table):** Improved consistency of table reader spatial selection with the shared spatial API, including support for compound, three-dimensional, and extended CRS definitions while preserving complete source CRS metadata.
 - **Readers (Point Cloud):** Consolidate spatial subsetting using the shared `Region.warp()`, `Region.contains_xy()` and `Region.intersects_bounds()` utilities, removing reader-specific CRS parsing and coordinate containment logic.
@@ -41,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix inconsistent handling of user-assigned SRS information between raster CRS discovery and spatial selection.
+- Fix raster output profiles retaining incorrect native CRS metadata when a source SRS override is supplied.
+- Preserve native and explicitly assigned compound CRS information in raster output profiles where supported by Rasterio.
+- Correct spatial selection of projected rasters when the requested region has no explicitly assigned CRS.
 - `csvreader` selects the first column by its position (`fields: [0, 2]`), skips the same lines on every read, and applies `quotechar` and `as_dict`.
 
 ## [0.14.5 - 12-30-26]
