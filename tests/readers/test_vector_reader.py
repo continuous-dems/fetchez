@@ -221,3 +221,64 @@ def test_profile_reads_a_vector_stream(points):
 
     stream = read(str(points)).pipe("stream-init", profile="pyogrio", chunk_size=4)
     assert numbers(stream) == [[0, 1, 2, 3], [4, 5, 6]]
+
+
+@pytest.mark.parametrize("src_srs", ["EPSG:32631", "EPSG:32631+mllw"])
+def test_region_with_explicit_projected_crs_is_not_modified(tmp_path, src_srs):
+    path = write_points(tmp_path / "utm.gpkg", crs="EPSG:32631", offset=500_000)
+    region = Region(499_999, 500_003, 499_999, 500_003, srs="EPSG:32631")
+    original = region.copy()
+    chunks = list(VectorReader(path, region=region, src_srs=src_srs).yield_chunks())
+    assert numbers(chunks) == [[0, 1, 2, 3]]
+    assert region == original
+    assert region.srs == original.srs
+    assert chunks[0]["crs"] == src_srs
+
+
+def test_region_with_extended_crs(tmp_path):
+    path = write_points(tmp_path / "utm.gpkg", crs="EPSG:32631", offset=500_000)
+    region = Region(2.99, 3.01, 4.5, 4.55, srs="EPSG:4326+mllw")
+    original = region.copy()
+    assert numbers(VectorReader(path, region=region).yield_chunks()) == [list(range(7))]
+    assert region == original
+    assert region.srs == original.srs
+
+
+def test_unknown_source_crs_requires_override_only_for_spatial_selection(tmp_path):
+    path = write_points(tmp_path / "unknown.shp", crs=None, offset=500_000)
+    reader = VectorReader(path)
+    assert reader.read_context().crs is None
+    assert reader.get_srs() is None
+    (chunk,) = reader.yield_chunks()
+    assert chunk["crs"] is None
+    assert chunk["fields"]["number"].tolist() == list(range(7))
+
+    region = Region(2.99, 3.01, 4.5, 4.55)
+    with pytest.raises(ValueError, match="source CRS is unknown.*src_srs"):
+        list(VectorReader(path, region=region).yield_chunks())
+
+    (chunk,) = VectorReader(path, region=region, src_srs="EPSG:32631").yield_chunks()
+    assert chunk["fields"]["number"].tolist() == list(range(7))
+    assert chunk["crs"] == "EPSG:32631"
+    assert chunk["context"].crs is None
+
+
+@pytest.mark.parametrize("region", [Region(2, 1, 0, 1), Region(0, 1, 0, 0)])
+def test_invalid_region_is_rejected(points, region):
+    with pytest.raises(ValueError, match="invalid region"):
+        list(VectorReader(points, region=region).yield_chunks())
+
+
+def test_spatial_selection_does_not_clip_geometry(tmp_path):
+    path = tmp_path / "line.gpkg"
+    line = shapely.LineString([(-2, 0, 5), (2, 0, 9)])
+    write(
+        path,
+        geometry=shapely.to_wkb([line]),
+        field_data=[np.array([1])],
+        fields=["number"],
+        geometry_type="LineString Z",
+        crs="EPSG:4326",
+    )
+    (chunk,) = VectorReader(path, region=Region(-1, 1, -1, 1)).yield_chunks()
+    assert shapely.to_wkb(chunk["geometry"][0]) == shapely.to_wkb(line)
