@@ -30,6 +30,7 @@ Fetchez is designed to be lightweight. The core installation only includes what'
 |----------------|---------------------|--------------------------------------------------|
 | `[aws]`        | `boto3`, etc.       | AWS-based modules (BlueTopo, Earth Search, etc.) |
 | `[copernicus]` | `copernicus_marine` | Copernicus Marine and SDB data                   |
+| `[lidar]`      | `laspy`, `lazrs`    | Reading LAS and LAZ point clouds                 |
 | `[full]`       | All extras          | Everything above plus all optional dependencies  |
 
 Install extras with pip:
