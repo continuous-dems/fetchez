@@ -58,6 +58,7 @@ fetchez regions split --help
 | `transform` | Transform regions to a new horizontal CRS. |
 | `intersect` | Return the common positive-area bounding region. |
 | `merge` | Return the bounding region enclosing all inputs. |
+| `grid` | Inspect raster dimensions, geotransform, effective extent, and estimated array size. |
 
 ### Inspecting and formatting
 
@@ -131,6 +132,24 @@ Snapping aligns bounds to multiples of the requested step relative to zero. By d
 The CLI uses one scalar coordinate increment for both tile axes, so square tiles in coordinate units are not necessarily square in ground distance.
 
 `--prefix` and `--with-name` are useful for named outputs. `-O` / `--out` writes a GeoJSON FeatureCollection instead of printing formatted bounds. The feature geometries are WGS 84 bounding envelopes; properties retain the original bounds, CRS, and region string. For projected tiles, use those original properties when exact native grid bounds are required: reading the GeoJSON back as regions uses its feature geometries and does not reconstruct the native projected rectangles.
+
+### Inspecting a raster grid
+
+Use `regions grid` to inspect a regular raster grid without creating an array or file.
+
+```bash
+fetchez regions grid -R -119/-118/33/34 -I 1s
+fetchez regions grid -R 500000/500500/3650000/3650500@EPSG:32611 \
+  -I 1s/10e --dtype float64 --bands 2 --format json
+```
+
+`-I` accepts one increment for both axes or an X/Y pair. Angular increments are converted to the region CRS at its geographic center.
+
+The default sample type is `float32` and the default band count is one. `--dtype` and `--bands` change the uncompressed array-size estimate. Supported sample types are `uint8`, `int8`, `uint16`, `int16`, `uint32`, `int32`, `uint64`, `int64`, `float32`, and `float64`. This estimate excludes compression, metadata, masks, and file-format overhead.
+
+For each axis, `Region.geo_transform()` divides the span by the increment and rounds to the nearest integer, with half cells rounded up. The west and north edges stay fixed. The resulting grid can extend beyond the requested east and south edges or fall short of them. For example, a region spanning 0 to 1.1 on both axes at increment 1 produces one cell with west 0, north 1.1, east 1, and south 0.1.
+
+Use `-F json` for a JSON array of records, including batches read with repeated `-R` options or `-R -` from standard input.
 
 ### Intersecting and merging
 
