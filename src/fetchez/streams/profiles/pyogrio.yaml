@@ -1,0 +1,17 @@
+name: pyogrio
+description: Pyogrio reader profile for chunked vector datasets.
+category: vector
+topics:
+  - vector
+  - geospatial
+  - chunked-reading
+use_cases:
+  - reading Shapefile, GeoPackage and GeoJSON features with Pyogrio
+relationships:
+  data_type: vector
+  reader: pyogrio
+data_type: vector
+reader:
+  name: pyogrio
+  args:
+    chunk_size: 50000

@@ -15,6 +15,7 @@ def test_builtin_profiles_include_discovery_metadata():
         "csv-standard": ("tabular", "csv", "csvreader"),
         "nos_hydro_csv": ("hydrography", "csv", "csvreader"),
         "rasterio": ("raster", "raster", "rasterio"),
+        "pyogrio": ("vector", "vector", "pyogrio"),
     }
 
     for name, (category, data_type, reader) in expected.items():
