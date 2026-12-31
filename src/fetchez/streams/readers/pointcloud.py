@@ -195,7 +195,10 @@ class PointCloudReader(BaseReader):
         srs = self.get_srs()
 
         if srs is None:
-            logger.warning("Cannot spatially subset point cloud without a CRS.")
+            logger.warning(
+                "%s is not cropped to the region: it has no CRS",
+                self.path,
+            )
             return None
 
         return self.region.copy().warp(
