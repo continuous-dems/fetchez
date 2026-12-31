@@ -41,6 +41,7 @@ keywords = ["Geospatial"]
 
 [project.optional-dependencies]
 raster = ["rasterio", "h5py"]
+lidar = ["laspy[lazrs]>=2.7.0"]
 aws = ["boto3"]
 bing = ["mercantile"]
 earthdata = ["earthaccess>=0.9.0"]
@@ -49,7 +50,7 @@ marine = ["copernicusmarine"]
 sliderule = ["sliderule", "pyarrow", "geopandas"]
 # jupyter = ["jupyterlab", "ipyleaflet", "ipywidgets"]
 
-full = ["fetchez[aws,bing,earthdata,stac,sliderule]"]
+full = ["fetchez[aws,bing,earthdata,lidar,stac,sliderule]"]
 
 [dependency-groups]
 dev = [
@@ -63,6 +64,7 @@ test = [
     "pytest",
     "pytest-cov",
     "rasterio",
+    "laspy[lazrs]>=2.7.0",
 ]
 docs = [
     "sphinx<9.0.0",  # temp pin for sphinx-click
@@ -132,6 +134,7 @@ module = [
     "filelock",
     "pyogrio.*",
     "pyogrio.raw",
+    "laspy",
     "pyproj",
     "sentinelsat",
     "shapefile",

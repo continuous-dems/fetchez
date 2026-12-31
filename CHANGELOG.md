@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fetch` is a context manager that closes the session it created.
 - Add a generic `pyogrio` reader and profile that stream vector features in chunks (`vector-stream`): geometries, attributes and feature IDs, by layer, region, columns and condition.
 - Add a generic `delimited` reader and profile that stream CSV, XYZ and other delimited text in chunks (`table-stream`): one NumPy array per column, by columns and region.
+- Add a generic `laspy` reader and profile that stream LAS and LAZ point clouds in chunks (`point-cloud-stream`): one NumPy array per attribute, by columns, classes and region. The new `lidar` extra installs laspy.
 
 ### Changed
 
