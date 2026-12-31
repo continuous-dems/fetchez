@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Introduce `FetchHTTPError` for structured HTTP error reporting, preserving compatibility with the existing `FetchError` exception hierarchy.
 - Add offline Earthdata regression tests covering authentication, discovery, Harmony job submission and polling, cancellation, caching, and resource ownership.
 - Add opt-in Earthdata module health tests for public CMR discovery and authenticated Harmony subset acquisition, with a configurable polling deadline.
+- Add `fetchez regions grid` to inspect raster dimensions, effective extent, geotransform, CRS, and uncompressed array-size estimates.
 - Add `integration` marker and `--strict-markers` to pytest config.
 - Add integration tests
 - Add an optional `session` argument to `Fetch`, so that several requests share cookies, credentials and connections. `Fetch` never closes a supplied session.
