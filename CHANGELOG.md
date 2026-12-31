@@ -7,7 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
 ### Added
 
 - **Spatial:** Add `Region.intersects_bounds()` for inclusive bounding-box overlap checks, supporting boundary-only intersections and degenerate bounds while enforcing horizontal CRS compatibility.
@@ -24,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Readers (table):** Consolidated generic delimited table reader spatial operations using `Region.warp()` and `Region.contains_xy()`, removing duplicated CRS parsing and bounding-box selection logic.
+- **Readers (table):** Improved consistency of table reader spatial selection with the shared spatial API, including support for compound, three-dimensional, and extended CRS definitions while preserving complete source CRS metadata.
 - **Readers (Point Cloud):** Consolidate spatial subsetting using the shared `Region.warp()`, `Region.contains_xy()` and `Region.intersects_bounds()` utilities, removing reader-specific CRS parsing and coordinate containment logic.
 - **Readers (Point Cloud):** Improve classification normalization and validation, rejecting invalid classification codes and distinguishing empty selections from unfiltered reads.
 - **Readers (Point Cloud):** Improve header-based spatial rejection to accommodate degenerate dataset bounds and boundary-only overlap.
