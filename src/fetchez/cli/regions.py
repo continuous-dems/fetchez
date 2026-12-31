@@ -11,13 +11,16 @@ Spatial management commands for generating, formatting, and splitting bounding b
 :license: MIT, see LICENSE for more details.
 """
 
-import click
 import json
+from decimal import Decimal, localcontext
+
+import click
 
 from pyproj.exceptions import ProjError
 
 from fetchez.cli.utils import FetchezMainGroup, FetchezMainCommand
 from fetchez.spatial import (
+    Region,
     yield_parsed_regions,
     parse_region,
     region_help_msg,
@@ -32,7 +35,75 @@ REGION_COMMANDS = [
     "intersect",
     "merge",
     "snap",
+    "grid",
 ]
+
+GRID_DTYPE_BYTES = {
+    "uint8": 1,
+    "int8": 1,
+    "uint16": 2,
+    "int16": 2,
+    "uint32": 4,
+    "int32": 4,
+    "uint64": 8,
+    "int64": 8,
+    "float32": 4,
+    "float64": 8,
+}
+
+
+def format_size(size):
+    """Format a byte count with a binary unit."""
+
+    units = ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB")
+    if size < 1024:
+        return f"{size} B"
+
+    with localcontext() as context:
+        context.prec = 12
+        value = Decimal(size)
+        unit_index = 0
+        while value >= 1024 and unit_index < len(units) - 1:
+            value /= 1024
+            unit_index += 1
+        formatted = value
+    return f"{formatted:.2f} {units[unit_index]}"
+
+
+def region_grid_summary(region, increment, dtype, bands):
+    """Build grid metadata using Fetchez increment and grid-node conventions."""
+
+    crs = region.get_crs()
+    x_inc, y_inc = region.increment_pair(increment)
+    try:
+        columns, rows, geotransform = region.geo_transform(x_inc, y_inc, node="grid")
+    except (OverflowError, ZeroDivisionError) as exc:
+        raise ValueError(
+            "The requested increments exceed the numeric grid range"
+        ) from exc
+    if columns <= 0 or rows <= 0:
+        raise ValueError(
+            "The requested increments produce a zero-sized grid; use smaller increments"
+        )
+
+    effective = Region.from_geo_transform((geotransform, columns, rows), srs=region.srs)
+    cells = columns * rows
+    array_bytes = cells * bands * GRID_DTYPE_BYTES[dtype]
+    return {
+        "input_region": region.to_string(include_crs=True),
+        "extent": effective.to_string(include_crs=True),
+        "effective_extent": effective.to_dict(),
+        "crs": crs.to_string(),
+        "increment": [x_inc, y_inc],
+        "columns": columns,
+        "rows": rows,
+        "cells": cells,
+        "geotransform": list(geotransform),
+        "bands": bands,
+        "dtype": dtype,
+        "array_bytes": array_bytes,
+        "array_size": format_size(array_bytes),
+    }
 
 
 def region_dec(f):
@@ -613,3 +684,77 @@ def region_snap(
 
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+@regions_group.command("grid", cls=FetchezMainCommand)
+@region_dec
+@source_srs_dec
+@target_srs_dec
+@click.option(
+    "-I",
+    "--increment",
+    required=True,
+    help="Grid resolution in Fetchez increment syntax. Use one value or an X/Y pair.",
+)
+@click.option(
+    "--dtype",
+    type=click.Choice(tuple(GRID_DTYPE_BYTES), case_sensitive=False),
+    default="float32",
+    show_default=True,
+    help="Sample type used for the uncompressed array-size estimate.",
+)
+@click.option(
+    "--bands",
+    type=click.IntRange(min=1),
+    default=1,
+    show_default=True,
+    help="Number of raster bands used for the uncompressed array-size estimate.",
+)
+@click.option(
+    "--format",
+    "-F",
+    "output_format",
+    type=click.Choice(("text", "json"), case_sensitive=False),
+    default="text",
+    show_default=True,
+    help="Output as human-readable text or a JSON array.",
+)
+def region_grid(region_str, s_srs, t_srs, increment, dtype, bands, output_format):
+    """Inspect a prospective raster grid without creating a raster.
+
+    Grid dimensions use Region.geo_transform's historical grid-node rounding.
+    The reported extent is reconstructed from the resulting geotransform and
+    counts, so it may differ slightly from a non-aligned input extent.
+    """
+
+    try:
+        regions = init_regions(region_str, t_srs=t_srs, default=s_srs or "EPSG:4326")
+        summaries = [
+            region_grid_summary(region, increment, dtype.lower(), bands)
+            for region in regions
+        ]
+    except (ValueError, ProjError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if output_format == "json":
+        click.echo(json.dumps(summaries, indent=2))
+        return
+
+    for index, summary in enumerate(summaries, start=1):
+        click.echo(f"Region:       {index} of {len(summaries)}")
+        click.echo(f"Input extent: {summary['input_region']}")
+        click.echo(f"Extent:       {summary['extent']}")
+        click.echo(f"CRS:          {summary['crs']}")
+        click.echo(
+            "Increment:    "
+            f"{summary['increment'][0]:g} x {summary['increment'][1]:g} CRS units"
+        )
+        click.echo(f"Columns:      {summary['columns']}")
+        click.echo(f"Rows:         {summary['rows']}")
+        click.echo(f"Cells:        {summary['cells']}")
+        click.echo(f"Bands:        {summary['bands']}")
+        click.echo(f"Data type:    {summary['dtype']}")
+        click.echo(f"Array size:   {summary['array_size']} (uncompressed)")
+        click.echo(f"GeoTransform: {summary['geotransform']}")
+        if index < len(summaries):
+            click.echo("------")
