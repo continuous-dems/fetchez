@@ -418,11 +418,31 @@ def parse_increment_pair(
 
 
 def horizontal_crs(value) -> CRS:
-    """Resolve a geographic or projected horizontal CRS."""
+    """Resolve a geographic or projected horizontal CRS.
+
+    Supports standard CRS definitions, compound CRSs,
+    three-dimensional CRSs, and extended CRS strings
+    containing named vertical datum suffixes.
+    """
 
     try:
         crs = CRS.from_user_input(value).to_2d()
+
     except CRSError as exc:
+        # Support extended CRS notation such as
+        # EPSG:32631+mllw.
+        if isinstance(value, str):
+            import re
+
+            match = re.fullmatch(
+                r"(EPSG:\d+)\+([a-zA-Z][a-zA-Z0-9_-]*)",
+                value.strip(),
+                flags=re.IGNORECASE,
+            )
+
+            if match:
+                return horizontal_crs(match.group(1))
+
         raise ValueError(f"Invalid horizontal CRS: {value!r}") from exc
 
     if not (crs.is_geographic or crs.is_projected):
@@ -920,6 +940,20 @@ class Region:
         """Return whether two regions overlap with positive area."""
 
         return self.intersection(other, default=default) is not None
+
+    def contains_xy(self, x, y) -> bool:
+        """Return a mask of coordinates within the region.
+
+        Coordinates must be in the region's CRS.
+        Boundaries are inclusive.
+
+        Supports scalar values and NumPy arrays.
+        """
+
+        if not self.valid_p(check_xy=False):
+            raise ValueError("Invalid region")
+
+        return (x >= self.xmin) & (x <= self.xmax) & (y >= self.ymin) & (y <= self.ymax)
 
     def merge(
         self,
