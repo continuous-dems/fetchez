@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
 ### Added
 
+- **Spatial:** Add `Region.intersects_bounds()` for inclusive bounding-box overlap checks, supporting boundary-only intersections and degenerate bounds while enforcing horizontal CRS compatibility.
+- **Readers (Point Cloud):** Support slash-separated LAS/LAZ classification selections (e.g., `"2/29/40"`) alongside individual integer codes and sequences of codes.
 - **Spatial:** Add `Region.contains_xy()` for inclusive coordinate containment checks, supporting scalar coordinates, NumPy arrays and degenerate region bounds. Provides a reusable spatial selection primitive for generic readers, stream hooks and downstream applications.
 - Add `fetchez regions grid` to inspect raster dimensions, effective extent, geotransform, CRS, and uncompressed array-size estimates.
 - Add `integration` marker and `--strict-markers` to pytest config.
@@ -21,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Readers (Point Cloud):** Consolidate spatial subsetting using the shared `Region.warp()`, `Region.contains_xy()` and `Region.intersects_bounds()` utilities, removing reader-specific CRS parsing and coordinate containment logic.
+- **Readers (Point Cloud):** Improve classification normalization and validation, rejecting invalid classification codes and distinguishing empty selections from unfiltered reads.
+- **Readers (Point Cloud):** Improve header-based spatial rejection to accommodate degenerate dataset bounds and boundary-only overlap.
+- **Readers (Point Cloud):** Avoid redundant region transformations and unnecessary point-record allocations for fully rejected chunks.
+- **Documentation:** Clarify point cloud classification options, horizontal CRS handling and transformed bounding-envelope selection semantics.
 - **Spatial:** Extend `horizontal_crs()` to resolve the horizontal component of CRS definitions containing named vertical datum suffixes (e.g., `EPSG:32631+mllw`). Standard CRS resolution remains the primary mechanism, with a targeted fallback for extended EPSG notation.
 - **Spatial:** Improve compatibility of CRS-aware region operations and increment utilities with the extended CRS definitions used throughout the Continuous DEMs ecosystem.
 - Improve `tests/conftest.py` marker selection

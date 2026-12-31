@@ -21,9 +21,56 @@ from numbers import Integral
 
 import numpy as np
 
+from fetchez.spatial import Region
 from .base import BaseReader
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_classes(classes):
+    """Normalize LAS classification selection.
+
+    None selects all classifications.
+    An empty sequence selects no classifications.
+    """
+
+    if classes is None:
+        return None
+
+    if isinstance(classes, str):
+        classes = classes.split("/")
+
+    elif isinstance(classes, Integral):
+        classes = [classes]
+
+    try:
+        values = iter(classes)
+    except TypeError as exc:
+        raise ValueError(f"Invalid LAS classification selection: {classes!r}") from exc
+
+    result = []
+
+    for value in values:
+        if isinstance(value, str):
+            value = value.strip()
+
+            if not value.isdecimal():
+                raise ValueError(f"Invalid LAS classification: {value!r}")
+
+            value = int(value)
+
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"Invalid LAS classification: {value!r}")
+
+        if not isinstance(value, Integral):
+            raise ValueError(f"Invalid LAS classification: {value!r}")
+
+        if not 0 <= value <= 255:
+            raise ValueError(f"LAS classification out of range: {value}")
+
+        result.append(int(value))
+
+    return list(dict.fromkeys(result))
 
 
 class PointCloudContext:
@@ -59,10 +106,22 @@ class PointCloudReader(BaseReader):
     Args:
         path: A LAS or LAZ file. A COPC file is read as the LAZ file it also is.
         columns: Names of the attributes to read; all by default.
-        classes: Classification codes of the points to read; all by default.
+        classes: Integer classification code, sequence of codes, or
+            slash-separated string (e.g. "2/29/40"). None selects all
+            classifications; an empty sequence selects none.
         chunk_size: Largest number of points in one chunk.
-        region: Read only the points in it. A region without a CRS is in
-            EPSG:4326. A file without a CRS is not cropped.
+        region : Region, optional
+            Spatial subset to read. The region is transformed into
+            the source horizontal CRS and points are selected using
+            its transformed bounding envelope.
+
+            Boundaries are inclusive. When the source CRS is unknown,
+            spatial subsetting is skipped with a warning.
+
+            For regions expressed in a different CRS, bounding-envelope
+            selection may include points outside the exact transformed
+            region footprint.
+
         src_srs: CRS of the coordinates, in place of the one the file declares.
     """
 
@@ -92,10 +151,8 @@ class PointCloudReader(BaseReader):
         if isinstance(columns, str):
             raise ValueError("columns must be a list of attribute names")
 
-        if isinstance(classes, Integral):
-            classes = [classes]
         self.columns = list(columns) if columns is not None else None
-        self.classes = [int(code) for code in classes] if classes is not None else None
+        self.classes = _normalize_classes(classes)
         self.chunk_size = int(chunk_size)
         self._context = None
 
@@ -129,24 +186,22 @@ class PointCloudReader(BaseReader):
         except Exception:
             return None  # Reading the points reports what is wrong.
 
-    def _bbox(self):
-        """Bounds of the region in the horizontal CRS of the points."""
+    def _native_region(self):
+        """Return the requested region in the source horizontal CRS."""
+
         if self.region is None:
             return None
 
         srs = self.get_srs()
-        if not srs:
-            logger.warning(
-                "%s is not cropped to the region: it has no CRS. src_srs can name it.",
-                self.path,
-            )
+
+        if srs is None:
+            logger.warning("Cannot spatially subset point cloud without a CRS.")
             return None
 
-        srs = str(srs)
-        # A vertical suffix, as in "EPSG:4326+mllw", need not be one that PROJ knows.
-        if "+" in srs and not srs.startswith("+") and "[" not in srs:
-            srs = srs.split("+")[0]
-        return self.region.copy().warp(srs, default="EPSG:4326").to_bbox()
+        return self.region.copy().warp(
+            srs,
+            default="EPSG:4326",
+        )
 
     def _read_chunks(self):
         context = self.read_context()
@@ -162,10 +217,22 @@ class PointCloudReader(BaseReader):
             return
 
         crs = self.get_srs()
-        bbox = self._bbox()
-        if bbox is not None:
+        native_region = self._native_region()
+
+        # Reject files outside the requested spatial subset
+        # without reading their point records.
+        if native_region is not None:
             xmin, ymin, xmax, ymax = context.bounds
-            if bbox[0] > xmax or bbox[2] < xmin or bbox[1] > ymax or bbox[3] < ymin:
+
+            source_region = Region(
+                xmin,
+                xmax,
+                ymin,
+                ymax,
+                srs=native_region.srs,
+            )
+
+            if not native_region.intersects_bounds(source_region):
                 return
 
         start = 0
@@ -177,10 +244,13 @@ class PointCloudReader(BaseReader):
                 selected = np.ones(len(points), dtype=bool)
                 if self.classes is not None:
                     selected &= np.isin(points["classification"], self.classes)
-                if bbox is not None:
-                    x, y = np.asarray(points["x"]), np.asarray(points["y"])
-                    selected &= (x >= bbox[0]) & (x <= bbox[2])
-                    selected &= (y >= bbox[1]) & (y <= bbox[3])
+
+                if native_region is not None:
+                    selected &= native_region.contains_xy(
+                        np.asarray(points.x),
+                        np.asarray(points.y),
+                    )
+
                 if not selected.all():
                     points, indices = points[selected], indices[selected]
 

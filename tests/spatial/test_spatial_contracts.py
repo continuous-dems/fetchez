@@ -488,3 +488,74 @@ def test_region_contains_xy_projected():
     assert not region.contains_xy(399999, 3750000)
 
     assert (tuple(region), region.srs) == before
+
+
+@pytest.mark.parametrize(
+    "bounds, expected",
+    [
+        ((1, 3, 1, 3), True),  # Partial overlap
+        ((0, 2, 0, 2), True),  # Identical
+        ((0.5, 1.5, 0.5, 1.5), True),  # Contained
+        ((2, 3, 0, 2), True),  # Shared edge
+        ((2, 3, 2, 3), True),  # Shared corner
+        ((3, 4, 3, 4), False),  # Disjoint
+        ((1, 1, 0, 2), True),  # Vertical line
+        ((0, 2, 1, 1), True),  # Horizontal line
+        ((1, 1, 1, 1), True),  # Interior point
+        ((2, 2, 2, 2), True),  # Boundary point
+        ((3, 3, 3, 3), False),  # Exterior point
+        ((3, 3, 0, 2), False),  # Exterior line
+    ],
+)
+def test_intersects_bounds_contract(bounds, expected):
+    a = Region(0, 2, 0, 2, srs="EPSG:4326")
+    b = Region(*bounds, srs="OGC:CRS84")
+
+    before = [(tuple(r), r.srs) for r in (a, b)]
+
+    assert a.intersects_bounds(b) is expected
+    assert b.intersects_bounds(a) is expected
+
+    assert [(tuple(r), r.srs) for r in (a, b)] == before
+
+
+def test_intersects_bounds_crs_contract():
+    a = Region(0, 2, 0, 2, srs="EPSG:4326+mllw")
+    b = Region(1, 3, 1, 3, srs="EPSG:4326+msl")
+
+    assert a.intersects_bounds(b)
+
+    projected = Region(1, 3, 1, 3, srs="EPSG:32611")
+
+    with pytest.raises(ValueError, match="different CRSs"):
+        a.intersects_bounds(projected)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        (2, 0, 0, 2),
+        (0, 2, 2, 0),
+        (None, 2, 0, 2),
+        (math.nan, 2, 0, 2),
+        (0, math.inf, 0, 2),
+    ],
+)
+def test_intersects_bounds_invalid_region(bounds):
+    a = Region(0, 2, 0, 2)
+    b = Region(*bounds)
+
+    with pytest.raises(ValueError):
+        a.intersects_bounds(b)
+
+    with pytest.raises(ValueError):
+        b.intersects_bounds(a)
+
+
+def test_bounds_overlap_does_not_change_intersection_contract():
+    a = Region(0, 2, 0, 2)
+    b = Region(2, 3, 0, 2)
+
+    assert a.intersects_bounds(b)
+    assert not a.intersects(b)
+    assert a.intersection(b) is None
