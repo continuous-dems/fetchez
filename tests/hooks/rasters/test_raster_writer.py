@@ -8,6 +8,7 @@ from rasterio.transform import from_origin
 
 from fetchez.hooks.rasters.raster_writer import RasterWrite
 from fetchez.streams.readers.raster import RasterReader
+from fetchez.spatial import Region
 
 
 @pytest.fixture
@@ -105,16 +106,10 @@ def test_crop_with_buffer(components, samples):
     Reader, Writer = components
     path, expected = samples[0]
 
-    class Region:
-        srs = "EPSG:4326"
+    # Columns 2:6, rows 1:4 on the fixture's one-degree grid.
+    region = Region(12, 16, 16, 19, srs="EPSG:4326")
 
-        def copy(self):
-            return self
-
-        def to_window(self, transform, width, height):
-            return 2, 1, 4, 3
-
-    item = entry(Reader, path, region=Region(), chunk_size=2, buffer=1)
+    item = entry(Reader, path, region=region, chunk_size=2, buffer=1)
     Writer(drain=True).run([item])
     with rasterio.open(item[1]["dst_fn"]) as ds:
         np.testing.assert_array_equal(ds.read(), expected[:, 1:4, 2:6])

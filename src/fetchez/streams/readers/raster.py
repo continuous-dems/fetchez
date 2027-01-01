@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 fetchez.streams.readers.raster
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Generic, windowed raster reading for Fetchez.
 
@@ -25,6 +25,7 @@ from rasterio.crs import CRS
 from rasterio.errors import CRSError
 from rasterio.windows import Window
 
+from fetchez.spatial import horizontal_crs
 from .base import BaseReader
 
 logger = logging.getLogger(__name__)
@@ -121,37 +122,20 @@ class RasterReader(BaseReader):
             "chunk_size must be None, positive integer, (height, width), or 'full'"
         )
 
-    def get_srs(self):
-        """Get source SRS."""
+    def get_srs(self, src=None):
+        """Return the effective source SRS, preserving vertical information."""
         if self.src_srs:
             return self.src_srs
 
         if getattr(self, "srs", None):
             return self.srs
 
-        try:
-            with rasterio.Env(CPL_MIN_LOG_LEVEL=rasterio.logging.ERROR):
-                with rasterio.open(self.src_fn) as src:
-                    return src.crs.to_wkt() if src.crs else "EPSG:4326"
-        except Exception:
-            return "EPSG:4326"
+        if src is not None:
+            return src.crs.to_wkt() if src.crs else None
 
-    def _crop_crs(self, src):
-        """Horizontal CRS for cropping, stripping transformez vertical suffixes."""
-        srs = str(self.src_srs).strip() if self.src_srs else None
-        if srs:
-            if "+" in srs and not srs.startswith("+") and "[" not in srs:
-                srs = srs.split("+")[0]
-
-            try:
-                return CRS.from_user_input(srs)
-            except CRSError:
-                logger.warning(
-                    "Unrecognized src_srs '%s' for %s; using file CRS to crop.",
-                    self.src_srs,
-                    self.src_fn,
-                )
-        return src.crs or CRS.from_epsg(4326)
+        with rasterio.Env(CPL_MIN_LOG_LEVEL=rasterio.logging.ERROR):
+            with rasterio.open(self.src_fn) as src:
+                return src.crs.to_wkt() if src.crs else None
 
     def _read_chunks(self):
         yield from self._process_rio_dataset()
@@ -171,24 +155,34 @@ class RasterReader(BaseReader):
                 raise
 
     def _selected_window(self, src, src_crs):
-        if not self.region:
-            return Window(0, 0, src.width, src.height)
-        crop_region = self.region.copy()
-        region_srs = crop_region.srs or "EPSG:4326"
-        if CRS.from_user_input(region_srs) != src_crs:
-            crop_region.warp(str(src_crs))
+        """Select a native-grid window for the requested region."""
+        full_window = Window(0, 0, src.width, src.height)
+
+        if self.region is None:
+            return full_window
+
+        if src_crs is None:
+            logger.warning(
+                "Cannot spatially subset raster without a CRS: %s",
+                self.src_fn,
+            )
+            return full_window
+
+        crop_region = self.region.copy().warp(
+            src_crs,
+            default="EPSG:4326",
+        )
 
         col, row, width, height = crop_region.to_window(
             src.transform,
             width=src.width,
             height=src.height,
         )
-        # Normalize and clip once so 'full' and halos operate on legal windows.
-        x0 = max(0, min(src.width, int(col)))
-        y0 = max(0, min(src.height, int(row)))
-        x1 = max(x0, min(src.width, int(col + width)))
-        y1 = max(y0, min(src.height, int(row + height)))
-        return Window(x0, y0, x1 - x0, y1 - y0)
+
+        if width == 0 or height == 0:
+            return Window(0, 0, 0, 0)
+
+        return Window(col, row, width, height)
 
     def _chunk_shape(self, src, selection):
         if self.chunk_size == "full":
@@ -218,8 +212,16 @@ class RasterReader(BaseReader):
 
     def _read_chunks_from_src(self, src):
         """Produce eager chunks with shared profile context and optional halos."""
-        src_crs = self._crop_crs(src)
+        src_srs = self.get_srs(src)
+
+        src_crs = (
+            CRS.from_wkt(horizontal_crs(src_srs).to_wkt())
+            if src_srs is not None
+            else None
+        )
+
         selection = self._selected_window(src, src_crs)
+
         if not selection.width or not selection.height:
             return
 
@@ -231,18 +233,38 @@ class RasterReader(BaseReader):
                 f"Invalid raster bands {bands!r}; available: {src.indexes!r}"
             )
 
+        output_crs = src.crs
+
+        if self.src_srs or getattr(self, "srs", None):
+            try:
+                output_crs = CRS.from_user_input(src_srs)
+            except CRSError:
+                logger.debug(
+                    "Source SRS %r cannot be represented as a Rasterio CRS; "
+                    "using its horizontal CRS for the output profile.",
+                    src_srs,
+                )
+                # An extended SRS may contain a named vertical datum
+                # that Rasterio cannot represent.
+                output_crs = src_crs
+
         selected_profile = src.profile.copy()
         selected_profile.update(
             width=int(selection.width),
             height=int(selection.height),
             transform=src.window_transform(selection),
             count=len(bands) if self.band_mode == "stack" else 1,
+            crs=output_crs,
         )
         context = RasterContext(
             source_profile=src.profile,
             profile=selected_profile,
             source=src.name,
-            metadata={"tags": src.tags().copy(), "selection_window": selection},
+            metadata={
+                "tags": src.tags().copy(),
+                "selection_window": selection,
+                "src_srs": src_srs,
+            },
         )
 
         h_chunk, w_chunk = self._chunk_shape(src, selection)

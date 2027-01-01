@@ -12,6 +12,8 @@ Basic CSV reader to create a generic 'list' stream.
 """
 
 import csv
+import itertools
+
 from fetchez.utils import int_or, str_or
 from .base import BaseReader
 
@@ -45,20 +47,27 @@ class CSVReader(BaseReader):
         self.skiplines = skiplines
 
     def _read_chunks(self):
-        reader = csv.reader
         fields = [int_or(x) for x in self.fields]
-        if not all(fields):
+        by_name = None in fields
+        if by_name:
             fields = [str_or(x) for x in self.fields]
-            reader = csv.DictReader
+        options = {"delimiter": self.delimiter}
+        if self.quotechar is not None:
+            options["quotechar"] = self.quotechar
 
         with open(
             self.path, mode="r", newline=self.newline, encoding=self.encoding
         ) as file:
-            for chunk in reader(file, delimiter=self.delimiter):
-                if self.skiplines > 0:
-                    self.skiplines -= 1
-                    continue
-                if fields:
+            if by_name or self.as_dict:
+                reader = csv.DictReader(file, **options)
+                if not by_name:
+                    fields = [reader.fieldnames[n] for n in fields]
+            else:
+                reader = csv.reader(file, **options)
+            for chunk in itertools.islice(reader, self.skiplines, None):
+                if fields and self.as_dict:
+                    chunk = {n: chunk[n] for n in fields}
+                elif fields:
                     chunk = [chunk[n] for n in fields]
                 yield chunk
 

@@ -1,11 +1,10 @@
-"""Standalone reader regression tests; uses a lightweight BaseReader stub.
-
-In the Fetchez tree, the same checks can instead import RasterReader directly.
-"""
+"""Regression tests for the generic raster reader."""
 
 import numpy as np
 import pytest
 import rasterio
+from rasterio.crs import CRS
+from rasterio.errors import RasterioIOError
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 
@@ -125,19 +124,11 @@ def test_bad_buffer(reader_cls):
 def test_selected_region_full_and_buffer(reader_cls, raster):
     path, original = raster
 
-    class Region:
-        srs = "EPSG:4326"
-
-        def copy(self):
-            return self
-
-        def to_window(self, transform, width, height):
-            return (2, 1, 4, 3)
+    # Columns 2:6, rows 1:4 on the fixture's two-degree grid.
+    region = Region(104, 112, 42, 48, srs="EPSG:4326")
 
     (chunk,) = list(
-        reader_cls(
-            str(path), region=Region(), chunk_size="full", buffer=1
-        ).yield_chunks()
+        reader_cls(str(path), region=region, chunk_size="full", buffer=1).yield_chunks()
     )
     assert chunk["window"] == Window(2, 1, 4, 3)
     assert chunk["read_window"] == Window(1, 0, 6, 5)
@@ -402,3 +393,228 @@ def test_region_cropping_fractional(raster_file):
     assert min(w.row_off for w in windows) == 1
     assert max(w.col_off + w.width for w in windows) == 5
     assert max(w.row_off + w.height for w in windows) == 5
+
+
+# CRS resolution and spatial integration.
+
+
+@pytest.fixture
+def projected_raster(tmp_path):
+    """A metre-based grid with deliberately unambiguous crop boundaries."""
+    path = tmp_path / "projected.tif"
+    data = np.arange(80, dtype="float32").reshape(1, 8, 10)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=10,
+        height=8,
+        count=1,
+        dtype="float32",
+        crs="EPSG:3857",
+        transform=from_origin(1000, 2000, 100, 100),
+    ) as dst:
+        dst.write(data)
+    return path, data
+
+
+def test_native_srs_matches_context(projected_raster):
+    path, _ = projected_raster
+    reader = RasterReader(str(path), chunk_size="full")
+    (chunk,) = list(reader.yield_chunks())
+    context = chunk["context"]
+    expected = CRS.from_epsg(3857)
+    assert CRS.from_user_input(reader.get_srs()) == expected
+    assert CRS.from_user_input(context.metadata["src_srs"]) == expected
+    assert chunk["crs"] == expected
+    assert context.source_profile["crs"] == expected
+    assert context.profile["crs"] == expected
+
+
+@pytest.mark.parametrize(
+    "explicit,legacy,expected",
+    [
+        ("EPSG:26911", None, 26911),
+        (None, "EPSG:26911", 26911),
+        ("EPSG:26911", "EPSG:32611", 26911),
+    ],
+)
+def test_srs_override_precedence(projected_raster, explicit, legacy, expected):
+    path, original = projected_raster
+    region = Region(1200, 1600, 1600, 1900, srs=f"EPSG:{expected}")
+    reader = RasterReader(str(path), src_srs=explicit, region=region, chunk_size="full")
+    if legacy is not None:
+        reader.srs = legacy
+
+    (chunk,) = list(reader.yield_chunks())
+    context = chunk["context"]
+    crs = CRS.from_epsg(expected)
+    assert reader.get_srs() == (explicit or legacy)
+    assert context.metadata["src_srs"] == (explicit or legacy)
+    assert chunk["crs"] == crs
+    assert context.profile["crs"] == crs
+    assert context.source_profile["crs"] == CRS.from_epsg(3857)
+    assert chunk["window"] == Window(2, 1, 4, 3)
+    np.testing.assert_array_equal(chunk["data"], original[:, 1:4, 2:6])
+    with rasterio.open(path) as src:
+        assert chunk["transform"] == src.window_transform(chunk["window"])
+        assert context.profile["transform"] == chunk["transform"]
+        assert src.crs == CRS.from_epsg(3857)
+
+
+@pytest.mark.parametrize("region_srs", [None, "EPSG:4326"])
+def test_geographic_region_crops_projected_raster(projected_raster, region_srs):
+    from pyproj import Transformer
+
+    path, original = projected_raster
+    inverse = Transformer.from_crs(3857, 4326, always_xy=True)
+    # Use bounds inside the desired edge pixels, avoiding numerical ambiguity
+    # at exact pixel boundaries during the CRS round trip.
+    west, south = inverse.transform(1225, 1625)
+    east, north = inverse.transform(1575, 1875)
+    region = Region(west, east, south, north, srs=region_srs)
+    original_bounds = tuple(region)
+
+    (chunk,) = list(
+        RasterReader(str(path), region=region, chunk_size="full").yield_chunks()
+    )
+    assert chunk["window"] == Window(2, 1, 4, 3)
+    np.testing.assert_array_equal(chunk["data"], original[:, 1:4, 2:6])
+    assert tuple(region) == original_bounds
+    assert region.srs == region_srs
+
+
+@pytest.fixture
+def unreferenced_raster(tmp_path):
+    path = tmp_path / "unknown.tif"
+    data = np.arange(80, dtype="float32").reshape(1, 8, 10)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=10,
+        height=8,
+        count=1,
+        dtype="float32",
+        transform=from_origin(1000, 2000, 100, 100),
+    ) as dst:
+        dst.write(data)
+    return path, data
+
+
+@pytest.mark.parametrize("with_region", [False, True])
+def test_missing_crs_is_not_assumed_wgs84(unreferenced_raster, with_region, caplog):
+    path, original = unreferenced_raster
+    region = Region(1200, 1600, 1600, 1900, srs="EPSG:3857") if with_region else None
+    reader = RasterReader(str(path), region=region, chunk_size="full")
+    assert reader.get_srs() is None
+    with caplog.at_level("WARNING", logger="fetchez.streams.readers.raster"):
+        (chunk,) = list(reader.yield_chunks())
+    assert chunk["crs"] is None
+    assert chunk["context"].metadata["src_srs"] is None
+    assert chunk["context"].source_profile["crs"] is None
+    assert chunk["context"].profile["crs"] is None
+    assert chunk["window"] == Window(0, 0, 10, 8)
+    np.testing.assert_array_equal(chunk["data"], original)
+    assert (
+        "Cannot spatially subset raster without a CRS" in caplog.text
+    ) == with_region
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_assigned_crs_enables_crop(unreferenced_raster, legacy):
+    path, original = unreferenced_raster
+    reader = RasterReader(
+        str(path),
+        region=Region(1200, 1600, 1600, 1900, srs="EPSG:3857"),
+        src_srs=None if legacy else "EPSG:3857",
+        chunk_size="full",
+    )
+    if legacy:
+        reader.srs = "EPSG:3857"
+    (chunk,) = list(reader.yield_chunks())
+    assert chunk["window"] == Window(2, 1, 4, 3)
+    np.testing.assert_array_equal(chunk["data"], original[:, 1:4, 2:6])
+    assert chunk["crs"] == CRS.from_epsg(3857)
+    assert chunk["context"].profile["crs"] == CRS.from_epsg(3857)
+    assert chunk["context"].source_profile["crs"] is None
+
+
+@pytest.mark.parametrize(
+    "srs,output_srs",
+    [("EPSG:26911+5703", "EPSG:26911+5703"), ("EPSG:26911+mllw", "EPSG:26911")],
+)
+def test_vertical_override_preserves_full_srs(projected_raster, srs, output_srs):
+    path, original = projected_raster
+    reader = RasterReader(
+        str(path),
+        src_srs=srs,
+        region=Region(1200, 1600, 1600, 1900, srs=srs),
+        chunk_size="full",
+    )
+    (chunk,) = list(reader.yield_chunks())
+    context = chunk["context"]
+    assert reader.get_srs() == srs
+    assert context.metadata["src_srs"] == srs
+    assert chunk["crs"] == CRS.from_epsg(26911)
+    assert context.profile["crs"] == CRS.from_user_input(output_srs)
+    assert context.source_profile["crs"] == CRS.from_epsg(3857)
+    assert chunk["window"] == Window(2, 1, 4, 3)
+    np.testing.assert_array_equal(chunk["data"], original[:, 1:4, 2:6])
+
+
+def test_native_compound_crs_preserved(projected_raster):
+    from pyproj import CRS as PyprojCRS
+
+    path, original = projected_raster
+    compound = CRS.from_user_input("EPSG:26911+5703")
+    with rasterio.open(path, "r+") as dst:
+        dst.crs = compound
+    with rasterio.open(path) as src:
+        native = src.crs
+    assert PyprojCRS.from_wkt(native.to_wkt()).is_compound
+    reader = RasterReader(
+        str(path),
+        region=Region(1200, 1600, 1600, 1900, srs="EPSG:26911"),
+        chunk_size="full",
+    )
+    (chunk,) = list(reader.yield_chunks())
+    context = chunk["context"]
+    assert CRS.from_user_input(reader.get_srs()) == native
+    assert CRS.from_user_input(context.metadata["src_srs"]) == native
+    assert context.source_profile["crs"] == native
+    assert context.profile["crs"] == native
+    assert chunk["crs"] == CRS.from_epsg(26911)
+    assert chunk["window"] == Window(2, 1, 4, 3)
+    np.testing.assert_array_equal(chunk["data"], original[:, 1:4, 2:6])
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_invalid_srs_override_raises(projected_raster, legacy):
+    path, _ = projected_raster
+    reader = RasterReader(str(path), src_srs=None if legacy else "not-a-crs")
+    if legacy:
+        reader.srs = "not-a-crs"
+    with pytest.raises(ValueError, match="Invalid horizontal CRS"):
+        list(reader.yield_chunks())
+
+
+def test_get_srs_propagates_open_error(tmp_path):
+    reader = RasterReader(str(tmp_path / "missing.tif"))
+    with pytest.raises(RasterioIOError):
+        reader.get_srs()
+
+
+def test_caller_owned_dataset_is_not_reopened_or_closed(projected_raster, monkeypatch):
+    path, original = projected_raster
+    reader = RasterReader(str(path), chunk_size="full")
+    with rasterio.open(path) as src:
+
+        def unexpected_open(*args, **kwargs):
+            pytest.fail("Caller-owned dataset must not be reopened")
+
+        monkeypatch.setattr(rasterio, "open", unexpected_open)
+        assert CRS.from_user_input(reader.get_srs(src)) == CRS.from_epsg(3857)
+        (chunk,) = list(reader._process_rio_dataset(src))
+        assert not src.closed
+        np.testing.assert_array_equal(chunk["data"], original)

@@ -1,6 +1,7 @@
 """Spatial validity and the FetchModule WGS84 contract."""
 
 import math
+import numpy as np
 
 import pytest
 from pyproj import CRS, Transformer
@@ -98,6 +99,7 @@ def test_invalid_crs_rejected():
 @pytest.mark.parametrize(
     "value, expected",
     [
+        # Standard CRS definitions.
         (4326, 4326),
         ("EPSG:4979", 4326),
         ("EPSG:4269+5703", 4269),
@@ -105,15 +107,52 @@ def test_invalid_crs_rejected():
         ("EPSG:32611", 32611),
         (CRS.from_epsg(32611), 32611),
         (CRS.from_epsg(4326).to_wkt(), 4326),
+        # Named vertical datum suffixes.
+        ("EPSG:4326+mllw", 4326),
+        ("EPSG:4269+navd88", 4269),
+        ("EPSG:32611+mllw", 32611),
+        ("EPSG:32611+msl", 32611),
+        # Case and whitespace handling.
+        ("epsg:4326+mllw", 4326),
+        ("EPSG:4326+MLLW", 4326),
+        ("  EPSG:4326+mllw  ", 4326),
+        # Extended datum identifiers.
+        ("EPSG:4326+custom_datum", 4326),
+        ("EPSG:4326+custom-datum", 4326),
+        # Vertical datum names are intentionally not validated.
+        ("EPSG:4326+garbage", 4326),
     ],
 )
 def test_horizontal_crs_normalization(value, expected):
     result = horizontal_crs(value)
+
     assert len(result.axis_info) == 2
-    assert result.equals(CRS.from_epsg(expected), ignore_axis_order=True)
+    assert result.equals(
+        CRS.from_epsg(expected),
+        ignore_axis_order=True,
+    )
 
 
-@pytest.mark.parametrize("value", [5703, 4978, 999999, "invalid", "EPSG:4326+garbage"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Invalid or nonhorizontal CRS definitions.
+        5703,
+        4978,
+        999999,
+        "invalid",
+        # Invalid horizontal components.
+        "EPSG:999999+mllw",
+        "EPSG:5703+mllw",
+        "EPSG:4978+mllw",
+        # Malformed extended CRS definitions.
+        "EPSG:4326+",
+        "EPSG:4326++mllw",
+        "EPSG:4326+mllw+msl",
+        "EPSG:4326+invalid datum",
+        "invalid+mllw",
+    ],
+)
 def test_horizontal_crs_rejects_invalid_or_nonhorizontal(value):
     with pytest.raises(ValueError):
         horizontal_crs(value)
@@ -138,10 +177,20 @@ def test_region_crs_defaults_do_not_mutate():
     assert region.srs is None
 
 
-def test_explicit_crs_takes_precedence_over_default():
-    region = Region(1, 2, 3, 4, srs="EPSG:4269+5703")
+@pytest.mark.parametrize(
+    "srs",
+    [
+        "EPSG:4269+5703",
+        "EPSG:4269+navd88",
+        "EPSG:4269+mllw",
+    ],
+)
+def test_explicit_crs_takes_precedence_over_default(srs):
+    region = Region(1, 2, 3, 4, srs=srs)
+
     assert region.get_crs(default=32611).to_epsg() == 4269
-    assert region.srs == "EPSG:4269+5703"
+    assert region.srs == srs
+
     with pytest.raises(ValueError):
         Region(1, 2, 3, 4, srs="invalid").get_crs(default=4326)
 
@@ -244,14 +293,37 @@ def test_warp_failed_fallback_does_not_assign_crs():
     assert tuple(region) == before and region.srs is None
 
 
-def test_warp_compound_uses_horizontal_crs_only():
-    region = Region(-119, -118, 33, 34, srs="EPSG:4326+3855")
+@pytest.mark.parametrize(
+    "src_srs",
+    [
+        "EPSG:4326+3855",
+        "EPSG:4326+mllw",
+        "EPSG:4326+msl",
+    ],
+)
+@pytest.mark.parametrize(
+    "dst_srs",
+    [
+        "EPSG:32611",
+        "EPSG:32611+5703",
+        "EPSG:32611+mllw",
+    ],
+)
+def test_warp_compound_uses_horizontal_crs_only(src_srs, dst_srs):
+    region = Region(-119, -118, 33, 34, srs=src_srs)
     expected = Region(*region, srs=4326).warp(32611)
-    region.warp(32611)
+
+    region.warp(dst_srs)
+
     assert tuple(region) == pytest.approx(tuple(expected))
     assert region.get_crs().to_epsg() == 32611
-    region.warp("EPSG:4326+3855")
-    assert CRS.from_user_input(region.srs).equals(CRS.from_epsg(4326))
+
+    region.warp(src_srs)
+
+    assert CRS.from_user_input(region.srs).equals(
+        CRS.from_epsg(4326),
+        ignore_axis_order=True,
+    )
 
 
 def test_warp_equivalent_axis_order_preserves_bounds():
@@ -260,3 +332,230 @@ def test_warp_equivalent_axis_order_preserves_bounds():
     region.warp(4326)
     assert tuple(region) == before
     assert region.get_crs().to_epsg() == 4326
+
+
+def test_region_operations_ignore_vertical_datum():
+    a = Region(0, 2, 0, 2, srs="EPSG:4326+mllw")
+    b = Region(1, 3, 1, 3, srs="EPSG:4326+msl")
+
+    assert a.intersects(b)
+
+    intersection = a.intersection(b)
+    assert tuple(intersection) == (1, 2, 1, 2)
+    assert intersection.get_crs().to_epsg() == 4326
+
+    merged = a.merge(b)
+    assert tuple(merged) == (0, 3, 0, 3)
+    assert merged.get_crs().to_epsg() == 4326
+
+    # Neither input should be modified.
+    assert a.srs == "EPSG:4326+mllw"
+    assert b.srs == "EPSG:4326+msl"
+
+
+@pytest.mark.parametrize(
+    "x,y,expected",
+    [
+        # Interior.
+        (1, 1, True),
+        # Edges.
+        (0, 1, True),
+        (2, 1, True),
+        (1, 0, True),
+        (1, 2, True),
+        # Corners.
+        (0, 0, True),
+        (0, 2, True),
+        (2, 0, True),
+        (2, 2, True),
+        # Outside.
+        (-0.1, 1, False),
+        (2.1, 1, False),
+        (1, -0.1, False),
+        (1, 2.1, False),
+        # Nonfinite coordinates.
+        (math.nan, 1, False),
+        (1, math.nan, False),
+        (math.inf, 1, False),
+        (1, -math.inf, False),
+    ],
+)
+def test_region_contains_xy_scalar(x, y, expected):
+    region = Region(0, 2, 0, 2)
+
+    assert region.contains_xy(x, y) is expected
+
+
+def test_region_contains_xy_arrays():
+    region = Region(0, 2, 0, 2, srs="EPSG:4326")
+
+    x = np.array([-1, 0, 1, 2, 3, 1, np.nan, 1])
+    y = np.array([1, 0, 1, 2, 1, 3, 1, np.nan])
+
+    mask = region.contains_xy(x, y)
+
+    assert isinstance(mask, np.ndarray)
+    assert mask.dtype == np.bool_
+    assert mask.shape == x.shape
+
+    np.testing.assert_array_equal(
+        mask,
+        [False, True, True, True, False, False, False, False],
+    )
+
+
+def test_region_contains_xy_multidimensional():
+    region = Region(0, 2, 0, 2)
+
+    x, y = np.meshgrid(
+        [-1, 0, 1, 2, 3],
+        [-1, 0, 1, 2, 3],
+    )
+
+    mask = region.contains_xy(x, y)
+
+    expected = np.zeros((5, 5), dtype=bool)
+    expected[1:4, 1:4] = True
+
+    assert mask.shape == x.shape
+    np.testing.assert_array_equal(mask, expected)
+
+
+def test_region_contains_xy_empty_arrays():
+    region = Region(0, 2, 0, 2)
+
+    mask = region.contains_xy(
+        np.array([], dtype=float),
+        np.array([], dtype=float),
+    )
+
+    assert isinstance(mask, np.ndarray)
+    assert mask.dtype == np.bool_
+    assert mask.shape == (0,)
+
+
+@pytest.mark.parametrize(
+    "bounds,x,y,expected",
+    [
+        # Vertical line.
+        ((1, 1, 0, 2), 1, 1, True),
+        ((1, 1, 0, 2), 1.1, 1, False),
+        # Horizontal line.
+        ((0, 2, 1, 1), 1, 1, True),
+        ((0, 2, 1, 1), 1, 1.1, False),
+        # Single point.
+        ((1, 1, 1, 1), 1, 1, True),
+        ((1, 1, 1, 1), 1, 2, False),
+    ],
+)
+def test_region_contains_xy_degenerate(bounds, x, y, expected):
+    region = Region(*bounds)
+
+    assert not region.valid_p()
+    assert region.valid_p(check_xy=False)
+    assert region.contains_xy(x, y) is expected
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        (2, 0, 0, 2),
+        (0, 2, 2, 0),
+        (None, 2, 0, 2),
+        (math.nan, 2, 0, 2),
+        (0, math.inf, 0, 2),
+    ],
+)
+def test_region_contains_xy_invalid_region(bounds):
+    region = Region(*bounds)
+
+    with pytest.raises(ValueError, match="Invalid region"):
+        region.contains_xy(1, 1)
+
+
+def test_region_contains_xy_projected():
+    region = Region(
+        400000,
+        500000,
+        3700000,
+        3800000,
+        srs="EPSG:32611",
+    )
+    before = tuple(region), region.srs
+
+    assert region.contains_xy(450000, 3750000)
+    assert region.contains_xy(400000, 3700000)
+    assert not region.contains_xy(399999, 3750000)
+
+    assert (tuple(region), region.srs) == before
+
+
+@pytest.mark.parametrize(
+    "bounds, expected",
+    [
+        ((1, 3, 1, 3), True),  # Partial overlap
+        ((0, 2, 0, 2), True),  # Identical
+        ((0.5, 1.5, 0.5, 1.5), True),  # Contained
+        ((2, 3, 0, 2), True),  # Shared edge
+        ((2, 3, 2, 3), True),  # Shared corner
+        ((3, 4, 3, 4), False),  # Disjoint
+        ((1, 1, 0, 2), True),  # Vertical line
+        ((0, 2, 1, 1), True),  # Horizontal line
+        ((1, 1, 1, 1), True),  # Interior point
+        ((2, 2, 2, 2), True),  # Boundary point
+        ((3, 3, 3, 3), False),  # Exterior point
+        ((3, 3, 0, 2), False),  # Exterior line
+    ],
+)
+def test_intersects_bounds_contract(bounds, expected):
+    a = Region(0, 2, 0, 2, srs="EPSG:4326")
+    b = Region(*bounds, srs="OGC:CRS84")
+
+    before = [(tuple(r), r.srs) for r in (a, b)]
+
+    assert a.intersects_bounds(b) is expected
+    assert b.intersects_bounds(a) is expected
+
+    assert [(tuple(r), r.srs) for r in (a, b)] == before
+
+
+def test_intersects_bounds_crs_contract():
+    a = Region(0, 2, 0, 2, srs="EPSG:4326+mllw")
+    b = Region(1, 3, 1, 3, srs="EPSG:4326+msl")
+
+    assert a.intersects_bounds(b)
+
+    projected = Region(1, 3, 1, 3, srs="EPSG:32611")
+
+    with pytest.raises(ValueError, match="different CRSs"):
+        a.intersects_bounds(projected)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        (2, 0, 0, 2),
+        (0, 2, 2, 0),
+        (None, 2, 0, 2),
+        (math.nan, 2, 0, 2),
+        (0, math.inf, 0, 2),
+    ],
+)
+def test_intersects_bounds_invalid_region(bounds):
+    a = Region(0, 2, 0, 2)
+    b = Region(*bounds)
+
+    with pytest.raises(ValueError):
+        a.intersects_bounds(b)
+
+    with pytest.raises(ValueError):
+        b.intersects_bounds(a)
+
+
+def test_bounds_overlap_does_not_change_intersection_contract():
+    a = Region(0, 2, 0, 2)
+    b = Region(2, 3, 0, 2)
+
+    assert a.intersects_bounds(b)
+    assert not a.intersects(b)
+    assert a.intersection(b) is None

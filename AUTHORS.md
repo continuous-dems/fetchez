@@ -19,3 +19,5 @@
 * maoji-y (@maoji-y)
 * Shae Rosemary Limtiaco (@shaerlimtiaco)
 * Zeeshan Siddiqui (@zeesh8x)
+* Peter Z (@Nitjsefnie)
+* Satya Srinivas Anandh (@SatyaA27)

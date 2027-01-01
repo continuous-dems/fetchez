@@ -10,6 +10,9 @@ For an introduction to stream, readers and profiles, see [Streams and Readers](.
 :maxdepth: 2
 
 raster_streams
+vector_streams
+table_streams
+pointcloud_streams
 ```
 
 ## Discovering available readers

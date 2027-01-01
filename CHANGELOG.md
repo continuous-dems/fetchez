@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Added
+
+
+### Changed
+
+
+### Fixed
+
+
 ## [Unreleased]
 
 ### Added
@@ -12,11 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Introduce `FetchHTTPError` for structured HTTP error reporting, preserving compatibility with the existing `FetchError` exception hierarchy.
 - Add offline Earthdata regression tests covering authentication, discovery, Harmony job submission and polling, cancellation, caching, and resource ownership.
 - Add opt-in Earthdata module health tests for public CMR discovery and authenticated Harmony subset acquisition, with a configurable polling deadline.
+- **Readers (Raster):** Preserve the complete effective source SRS, including vertical datum information, in raster stream context metadata.
+- **Readers (Raster):** Allow `RasterReader.get_srs()` to reuse an already-open Rasterio dataset.
+- **Readers (Raster):** Expand raster reader regression tests for CRS precedence, projected spatial selection, missing CRS handling, compound CRSs, output profile consistency, and dataset ownership.
+- **Spatial:** Add `Region.intersects_bounds()` for inclusive bounding-box overlap checks, supporting boundary-only intersections and degenerate bounds while enforcing horizontal CRS compatibility.
+- y Support slash-separated LAS/LAZ classification selections (e.g., `"2/29/40"`) alongside individual integer codes and sequences of codes.
+- **Spatial:** Add `Region.contains_xy()` for inclusive coordinate containment checks, supporting scalar coordinates, NumPy arrays and degenerate region bounds. Provides a reusable spatial selection primitive for generic readers, stream hooks and downstream applications.
 - Add `fetchez regions grid` to inspect raster dimensions, effective extent, geotransform, CRS, and uncompressed array-size estimates.
 - Add `integration` marker and `--strict-markers` to pytest config.
 - Add integration tests
 - Add an optional `session` argument to `Fetch`, so that several requests share cookies, credentials and connections. `Fetch` never closes a supplied session.
 - `Fetch` is a context manager that closes the session it created.
+- Add a generic `pyogrio` reader and profile that stream vector features in chunks (`vector-stream`): geometries, attributes and feature IDs, by layer, region, columns and condition.
+- Add a generic `delimited` reader and profile that stream CSV, XYZ and other delimited text in chunks (`table-stream`): one NumPy array per column, by columns and region.
+- Add a generic `laspy` reader and profile that stream LAS and LAZ point clouds in chunks (`point-cloud-stream`): one NumPy array per attribute, by columns, classes and region. The new `lidar` extra installs laspy.
 
 ### Changed
 
@@ -24,6 +42,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Modernize IVERT-contributed Earthdata regression tests to exercise the real Fetchez acquisition infrastructure while mocking external HTTP requests.
 - Restricte Earthdata credential injection to trusted HTTPS Earthdata hostnames.
 - Add bounded consecutive-failure handling and cancellation-aware waits to Harmony job polling.
+- **Readers (Raster):** Consolidate raster reader CRS normalization and spatial selection with `fetchez.spatial.horizontal_crs()`, `Region.warp()`, and `Region.to_window()`, aligning behavior with the generic vector, table, and point-cloud readers.
+- **Readers (Raster):** Simplify raster reader source SRS resolution and remove redundant `_crop_crs()` and pixel-window clipping logic.
+- **Readers (Raster):** Consistently expose the horizontal CRS in raster stream chunks while preserving the complete source SRS separately.
+- **Readers (Raster):** Preserve unknown raster CRSs rather than implicitly assuming EPSG:4326; warn and read uncropped when spatial selection is requested without a known CRS.
+- **Readers (Raster):** Propagate dataset opening errors and invalid explicit CRS definitions instead of silently falling back.
+- **Readers (Raster):** Replace mocked spatial regions in raster reader tests with real `Region` instances.
+
+- **Readers (vector):** Consolidate vector reader spatial selection and horizontal CRS resolution with `fetchez.spatial`, removing reader-specific CRS parsing and aligning spatial behavior with the raster, table, and point-cloud readers.
+- **Readers (vector):** Preserve complete compound and extended source CRS definitions in vector streams while resolving their horizontal components for regional selection.
+- **Readers (vector):** Require a known source CRS or explicit `src_srs` when spatially selecting vector features, rather than implicitly assuming EPSG:4326 for datasets without CRS metadata.
+- **Readers (table):** Consolidated generic delimited table reader spatial operations using `Region.warp()` and `Region.contains_xy()`, removing duplicated CRS parsing and bounding-box selection logic.
+- **Readers (table):** Improved consistency of table reader spatial selection with the shared spatial API, including support for compound, three-dimensional, and extended CRS definitions while preserving complete source CRS metadata.
+- **Readers (Point Cloud):** Consolidate spatial subsetting using the shared `Region.warp()`, `Region.contains_xy()` and `Region.intersects_bounds()` utilities, removing reader-specific CRS parsing and coordinate containment logic.
+- **Readers (Point Cloud):** Improve classification normalization and validation, rejecting invalid classification codes and distinguishing empty selections from unfiltered reads.
+- **Readers (Point Cloud):** Improve header-based spatial rejection to accommodate degenerate dataset bounds and boundary-only overlap.
+- **Readers (Point Cloud):** Avoid redundant region transformations and unnecessary point-record allocations for fully rejected chunks.
+- **Documentation:** Clarify point cloud classification options, horizontal CRS handling and transformed bounding-envelope selection semantics.
+- **Spatial:** Extend `horizontal_crs()` to resolve the horizontal component of CRS definitions containing named vertical datum suffixes (e.g., `EPSG:32631+mllw`). Standard CRS resolution remains the primary mechanism, with a targeted fallback for extended EPSG notation.
+- **Spatial:** Improve compatibility of CRS-aware region operations and increment utilities with the extended CRS definitions used throughout the Continuous DEMs ecosystem.
 - Improve `tests/conftest.py` marker selection
 - **WA DNR (`wadnr`):** Send the catalog and download requests on one shared session.
 
@@ -35,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevent indefinite Harmony polling following permanent acquisition failures or unexpected exceptions.
 - Fix Harmony result discovery for data URLs containing query parameters.
 - Preserve Harmony preview skipping, paused-job resumption, and downstream IVERT compatibility.
+- Fix inconsistent handling of user-assigned SRS information between raster CRS discovery and spatial selection.
+- Fix raster output profiles retaining incorrect native CRS metadata when a source SRS override is supplied.
+- Preserve native and explicitly assigned compound CRS information in raster output profiles where supported by Rasterio.
+- Correct spatial selection of projected rasters when the requested region has no explicitly assigned CRS.
+- `csvreader` selects the first column by its position (`fields: [0, 2]`), skips the same lines on every read, and applies `quotechar` and `as_dict`.
 
 ## [0.14.5 - 12-30-26]
 
