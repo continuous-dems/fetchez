@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Introduce `FetchHTTPError` for structured HTTP error reporting, preserving compatibility with the existing `FetchError` exception hierarchy.
+- Add offline Earthdata regression tests covering authentication, discovery, Harmony job submission and polling, cancellation, caching, and resource ownership.
+- Add opt-in Earthdata module health tests for public CMR discovery and authenticated Harmony subset acquisition, with a configurable polling deadline.
 - **Readers (Raster):** Preserve the complete effective source SRS, including vertical datum information, in raster stream context metadata.
 - **Readers (Raster):** Allow `RasterReader.get_srs()` to reuse an already-open Rasterio dataset.
 - **Readers (Raster):** Expand raster reader regression tests for CRS precedence, projected spatial selection, missing CRS handling, compound CRSs, output profile consistency, and dataset ownership.
@@ -35,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Update Earthdata to use managed acquisition sessions and responses through `FetchModule.make_fetch()`.
+- Modernize IVERT-contributed Earthdata regression tests to exercise the real Fetchez acquisition infrastructure while mocking external HTTP requests.
+- Restricte Earthdata credential injection to trusted HTTPS Earthdata hostnames.
+- Add bounded consecutive-failure handling and cancellation-aware waits to Harmony job polling.
 - **Readers (Raster):** Consolidate raster reader CRS normalization and spatial selection with `fetchez.spatial.horizontal_crs()`, `Region.warp()`, and `Region.to_window()`, aligning behavior with the generic vector, table, and point-cloud readers.
 - **Readers (Raster):** Simplify raster reader source SRS resolution and remove redundant `_crop_crs()` and pixel-window clipping logic.
 - **Readers (Raster):** Consistently expose the horizontal CRS in raster stream chunks while preserving the complete source SRS separately.
@@ -59,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Correct CMR `strict_search` behavior to distinguish acquisition failures and malformed responses from successful empty searches.
+- Prevent unsuccessful Earthdata discovery results from being cached as valid empty results.
+- Correct Harmony submission and status response validation.
+- Prevent indefinite Harmony polling following permanent acquisition failures or unexpected exceptions.
+- Fix Harmony result discovery for data URLs containing query parameters.
+- Preserve Harmony preview skipping, paused-job resumption, and downstream IVERT compatibility.
 - Fix inconsistent handling of user-assigned SRS information between raster CRS discovery and spatial selection.
 - Fix raster output profiles retaining incorrect native CRS metadata when a source SRS override is supplied.
 - Preserve native and explicitly assigned compound CRS information in raster output profiles where supported by Rasterio.

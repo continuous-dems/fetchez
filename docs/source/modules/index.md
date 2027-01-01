@@ -18,6 +18,7 @@ stac
 thredds
 tnm
 earthaccess
+earthdata
 ```
 
 ## Discovering available modules

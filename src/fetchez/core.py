@@ -151,6 +151,22 @@ class FetchError(FetchezError):
     """A resource could not be acquired."""
 
 
+class FetchHTTPError(FetchError):
+    """An unsuccessful HTTP response."""
+
+    def __init__(
+        self,
+        message,
+        *,
+        status_code,
+        response_excerpt=None,
+    ):
+        super().__init__(message)
+
+        self.status_code = status_code
+        self.response_excerpt = response_excerpt
+
+
 class FetchCancelled(FetchezError):
     """An acquisition or workflow was cancelled."""
 

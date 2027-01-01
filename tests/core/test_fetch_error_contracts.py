@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from unittest.mock import Mock
 import logging
-from types import SimpleNamespace
 
 import pytest
 import requests
@@ -342,17 +341,38 @@ def no_retry_sleep(monkeypatch):
 
 @pytest.fixture
 def fetcher():
-    """Bypass Fetch.__init__ so tests never construct an HTTP session."""
-    obj = object.__new__(core.Fetch)
-    obj.url = URL
-    obj.headers = {}
-    obj.auth = None
-    obj.verify = True
-    obj.allow_redirects = True
-    obj.cancel_event = None
-    obj.silent = True
-    obj.session = SimpleNamespace(request=None)
-    return obj
+    """Provide a real Fetch with an isolated HTTP session."""
+
+    with requests.Session() as session:
+        session.trust_env = False
+
+        def unexpected_request(**kwargs):
+            pytest.fail("Unexpected network request")
+
+        session.request = unexpected_request
+
+        with core.Fetch(
+            URL,
+            headers={},
+            session=session,
+        ) as fetch:
+            fetch.silent = True
+            yield fetch
+
+
+# @pytest.fixture
+# def fetcher():
+#     """Bypass Fetch.__init__ so tests never construct an HTTP session."""
+#     obj = object.__new__(core.Fetch)
+#     obj.url = URL
+#     obj.headers = {}
+#     obj.auth = None
+#     obj.verify = True
+#     obj.allow_redirects = True
+#     obj.cancel_event = None
+#     obj.silent = True
+#     obj.session = SimpleNamespace(request=None)
+#     return obj
 
 
 class ResponseStub:

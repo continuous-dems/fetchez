@@ -6,46 +6,62 @@ lookup of ICESat-2 ATL08/ATL24 granules, for one) then took an outage for a
 granule that does not exist and carried on without it.
 """
 
+import json
 import logging
 
 import pytest
+import requests
 
 import fetchez
 from fetchez.modules import earthdata
 
 
-class FakeResponse:
-    def __init__(self, status_code=200, payload=None, bad_json=False):
-        self.status_code = status_code
-        self._payload = payload
-        self._bad_json = bad_json
-
-    def __bool__(self):
-        # requests.Response is falsy for an HTTP error status.
-        return self.status_code < 400
-
-    def json(self):
-        if self._bad_json:
-            raise ValueError("Expecting value: line 1 column 1 (char 0)")
-        return self._payload
-
-
 @pytest.fixture(autouse=True)
-def no_credentials(monkeypatch):
-    """Building an Earthdata module reads Earthdata login credentials, and asks for
-    them on the terminal when there are none (as on CI)."""
+def offline_cmr(monkeypatch):
+    """Prevent credential prompts, live requests and retry delays."""
     monkeypatch.setattr(earthdata.core, "get_credentials", lambda **kwargs: None)
+    monkeypatch.setattr(earthdata.core.Fetch, "_retry_delay", lambda *args: 0)
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Unexpected HTTP request in offline CMR test")
+
+    monkeypatch.setattr(requests.Session, "request", unexpected_request)
 
 
-def _answer(monkeypatch, response):
-    class FakeFetch:
-        def __init__(self, *args, **kwargs):
-            pass
+def _answer(monkeypatch, answer):
+    """Return a fresh response on each attempt, or simulate a transport failure.
 
-        def fetch_req(self, *args, **kwargs):
-            return response
+    An answer is either None (connection failure) or (HTTP status, JSON/bytes).
+    Only the expected CMR GET is allowed; unexpected acquisitions fail the test.
+    """
+    calls = []
 
-    monkeypatch.setattr(earthdata.core, "Fetch", FakeFetch)
+    def request(session, method, url, **kwargs):
+        if method.upper() != "GET" or url.rstrip(
+            "?"
+        ) != earthdata.CMR_SEARCH_URL.rstrip("?"):
+            pytest.fail(f"Unexpected request: {method} {url}")
+        calls.append(url)
+
+        if answer is None:
+            raise requests.ConnectionError("CMR connection failed")
+
+        status, payload = answer
+        response = requests.Response()
+        response.status_code = status
+        response.url = url
+        response.headers["Content-Type"] = "application/json"
+        response.encoding = "utf-8"
+        response._content = (
+            payload
+            if isinstance(payload, bytes)
+            else json.dumps(payload).encode("utf-8")
+        )
+        response._content_consumed = True
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    return calls
 
 
 def _search(tmp_path, **kwargs):
@@ -64,28 +80,37 @@ def _search(tmp_path, **kwargs):
 @pytest.mark.parametrize(
     ("response", "message"),
     [
-        (None, "no response"),
-        (FakeResponse(status_code=503), "HTTP 503"),
+        (None, "CMR connection failed"),
+        ((503, {"message": "Service unavailable"}), "HTTP 503"),
     ],
 )
 def test_a_failed_search_raises(tmp_path, monkeypatch, response, message):
-    _answer(monkeypatch, response)
+    calls = _answer(monkeypatch, response)
 
-    with pytest.raises(earthdata.EarthdataSearchError, match=message):
+    with pytest.raises(earthdata.EarthdataSearchError, match=message) as exc:
         _search(tmp_path)
+
+    assert isinstance(exc.value.__cause__, earthdata.core.FetchError)
+    assert len(calls) >= 1
 
 
 def test_an_unreadable_answer_raises(tmp_path, monkeypatch):
-    _answer(monkeypatch, FakeResponse(bad_json=True))
+    _answer(monkeypatch, (200, b"not JSON"))
 
-    with pytest.raises(earthdata.EarthdataSearchError, match="Could not read"):
+    with pytest.raises(
+        earthdata.EarthdataSearchError, match="CMR search for ATL08 failed"
+    ) as exc:
         _search(tmp_path)
+
+    assert isinstance(exc.value.__cause__, requests.exceptions.JSONDecodeError)
 
 
 def test_a_search_that_finds_nothing_is_not_an_error(tmp_path, monkeypatch):
-    _answer(monkeypatch, FakeResponse(payload={"feed": {"entry": []}}))
+    _answer(monkeypatch, (200, {"feed": {"entry": []}}))
 
-    assert _search(tmp_path).results == []
+    module = _search(tmp_path)
+    assert module.results == []
+    assert module._discovery_failed is False
 
 
 def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
@@ -94,7 +119,7 @@ def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
 
     with pytest.raises(
         earthdata.EarthdataSearchError,
-        match="no response",
+        match="CMR connection failed",
     ):
         fetchez.get(
             "icesat2",
@@ -139,7 +164,7 @@ def test_fetchez_get_empty_search_is_not_an_error(tmp_path, monkeypatch, caplog)
     """A successful empty search must remain distinct from an outage."""
     _answer(
         monkeypatch,
-        FakeResponse(payload={"feed": {"entry": []}}),
+        (200, {"feed": {"entry": []}}),
     )
 
     with caplog.at_level(logging.WARNING, logger="fetchez.core"):
@@ -159,52 +184,10 @@ def test_fetchez_get_empty_search_is_not_an_error(tmp_path, monkeypatch, caplog)
     )
 
 
-# def test_fetchez_get_propagates_failed_search_by_default(tmp_path, monkeypatch):
-#     """Strict API execution must propagate search errors.
-
-#     Historically fetchez.get() caught discovery exceptions and returned
-#     [], conflating failed searches with successful empty searches.
-
-#     Since ignore_failures now defaults to False throughout Fetchez,
-#     discovery failures are propagated unless tolerance is requested.
-#     """
-
-#     _answer(monkeypatch, None)
-
-#     with pytest.raises(RuntimeError, match="Query failed"):
-#         fetchez.get(
-#             "icesat2",
-#             outdir=str(tmp_path),
-#             short_name="ATL08",
-#             filename_filter="20241107234251_08052501_007",
-#             version="",
-#         )
-
-
-# def test_fetchez_get_ignores_failed_search_when_requested(
-#     tmp_path, monkeypatch, caplog
-# ):
-#     """Tolerant API execution preserves the former empty-result behavior."""
-#     _answer(monkeypatch, None)
-
-#     with caplog.at_level(logging.WARNING, logger="fetchez.api"):
-#         results = fetchez.get(
-#             "icesat2",
-#             outdir=str(tmp_path),
-#             short_name="ATL08",
-#             filename_filter="20241107234251_08052501_007",
-#             version="",
-#             ignore_failures=True,
-#         )
-
-#     assert results == []
-#     assert "Query failed" in caplog.text
-
-
 @pytest.mark.parametrize(
     "response",
-    [None, FakeResponse(status_code=503), FakeResponse(bad_json=True)],
-    ids=["no-response", "http-error", "unreadable"],
+    [None, (503, {"message": "Service unavailable"}), (200, b"not JSON")],
+    ids=["connection-error", "http-error", "unreadable"],
 )
 @pytest.mark.parametrize("strict_search", [False, "false"])
 def test_with_strict_search_off_a_failed_search_warns_and_finds_nothing(
@@ -217,4 +200,5 @@ def test_with_strict_search_off_a_failed_search_warns_and_finds_nothing(
         module = _search(tmp_path, strict_search=strict_search)
 
     assert module.results == []
+    assert module._discovery_failed is True
     assert "Treating it as no results" in caplog.text
